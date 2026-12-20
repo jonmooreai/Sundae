@@ -792,7 +792,7 @@ async function suggested(ctx) {
   const { results } = await ctx.db.prepare(`
     SELECT users.*, ${HOW_THEY_STAND} FROM users WHERE id != ?1 AND is_public = 1 AND ${NOT_BLOCKED}
       AND id NOT IN (SELECT followee_id FROM follows WHERE follower_id = ?1)
-    ORDER BY created_at DESC, username LIMIT 20`).bind(ctx.me.id).all();
+    ORDER BY created_at DESC, username LIMIT 50`).bind(ctx.me.id).all();
   return json(await Promise.all(results.map((row) => listedJSON(ctx, row))));
 }
 

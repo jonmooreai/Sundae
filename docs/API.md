@@ -80,7 +80,7 @@ The client signs out after `DELETE me` only on a 2xx, or when the server says th
 | GET | `users/{id}/followers` | `[user + {relationship: me|following|requested|none, follows_you}]`, accepted follows of that person, by username, at most 500. For whoever can see the profile: anyone when it is public, its followers when it is private, its owner; 404 otherwise. Never anyone blocked by or blocking the caller |
 | GET | `users/{id}/following` | the same, for the people that person follows |
 | GET | `users/search?q=` | `[user + {relationship, follows_you}]`, by name or username only, with how the caller stands with each |
-| GET | `users/suggested` | `[user + {relationship, follows_you}]`, public accounts the caller has not followed or asked to follow, newest first, up to 20; never built from who anyone follows |
+| GET | `users/suggested` | `[user + {relationship, follows_you}]`, public accounts the caller has not followed or asked to follow, newest first, up to 50; never built from who anyone follows |
 | POST / DELETE | `users/{id}/follow` | POST returns `{relationship}`: `following` for a public account, `requested` for a private one. Sending it again changes nothing, except that a request still waiting on an account that has since gone public goes through |
 
 ### Saving a dump

@@ -42,6 +42,10 @@ struct OnboardingView: View {
     @State private var isWorking = false
     /// Public accounts to follow on the last step, newest first, from the server.
     @State private var suggestedPeople: [ListedPerson] = []
+    /// A name or username typed on the last step, and who it found: anyone, public or not.
+    @State private var friendQuery = ""
+    @State private var friendResults: [ListedPerson] = []
+    @State private var isSearchingFriends = false
     /// How you stand with each since tapping Follow here.
     @State private var followed: [ID: Relationship] = [:]
     @State private var following: Set<ID> = []
@@ -497,19 +501,33 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 20) {
             heading("Bring your group", "Sundae is quiet with two friends and great with ten. Invite the people you actually spend your weeks with.")
 
-            if !suggestedPeople.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Already on Sundae").font(.body.weight(.semibold))
-                    Text("They share their weeks with everyone. Follow anyone you'd like to see on Sundae.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 6)
-                    ForEach(suggestedPeople.prefix(8)) { person in
+            VStack(alignment: .leading, spacing: 4) {
+                SearchField(text: $friendQuery, placeholder: "Find a friend by name or username")
+                    .padding(.bottom, 10)
+                if friendQuery.isEmpty {
+                    if !suggestedPeople.isEmpty {
+                        Text("Already on Sundae").font(.body.weight(.semibold))
+                        Text("They share their weeks with everyone. Follow anyone you'd like to see on Sundae.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, 6)
+                        ForEach(suggestedPeople) { person in
+                            suggestedRow(person)
+                        }
+                    }
+                } else if friendResults.isEmpty {
+                    if !isSearchingFriends {
+                        Text("Nobody by that name yet. You can invite them just below.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    ForEach(friendResults) { person in
                         suggestedRow(person)
                     }
                 }
-                .transition(.opacity)
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: suggestedPeople.isEmpty)
 
             VStack(alignment: .leading, spacing: 14) {
                 choice(
@@ -529,12 +547,25 @@ struct OnboardingView: View {
         .task {
             // Only accounts open to everyone, and nobody you already follow.
             guard suggestedPeople.isEmpty, let people = try? await model.api.suggestedUsers() else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { suggestedPeople = people }
+            suggestedPeople = people
+        }
+        .task(id: friendQuery) {
+            // As in Search: a moment after typing stops, by name or username.
+            guard !friendQuery.trimmingCharacters(in: .whitespaces).isEmpty else {
+                friendResults = []
+                isSearchingFriends = false
+                return
+            }
+            isSearchingFriends = true
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            friendResults = (try? await model.api.searchUsers(friendQuery)) ?? []
+            isSearchingFriends = false
         }
     }
 
-    /// A public account: who they are, and Follow, which takes effect straight away (Following
-    /// takes it back).
+    /// Someone to follow: who they are, and Follow, which takes effect straight away for a public
+    /// account and asks a private one (Following or Requested takes it back).
     private func suggestedRow(_ person: ListedPerson) -> some View {
         let relationship = followed[person.id] ?? person.relationship
         return HStack(spacing: 8) {
