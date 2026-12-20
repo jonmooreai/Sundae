@@ -23,6 +23,8 @@ struct SundaeApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         Task { await model.becameActive() }
+                    } else if phase == .background {
+                        model.wentToBackground()
                     }
                 }
         }

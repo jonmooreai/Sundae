@@ -40,6 +40,11 @@ struct OnboardingView: View {
     @State private var error: String?
     @State private var showPrivacy = false
     @State private var isWorking = false
+    /// Public accounts to follow on the last step, newest first, from the server.
+    @State private var suggestedPeople: [ListedPerson] = []
+    /// How you stand with each since tapping Follow here.
+    @State private var followed: [ID: Relationship] = [:]
+    @State private var following: Set<ID> = []
     /// This phone has been through these questions, whatever the answer, so signing back in skips them.
     @AppStorage("onboarding.askedIdeas") private var askedIdeas = false
     @AppStorage("onboarding.askedReminders") private var askedReminders = false
@@ -492,6 +497,20 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 20) {
             heading("Bring your group", "Sundae is quiet with two friends and great with ten. Invite the people you actually spend your weeks with.")
 
+            if !suggestedPeople.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Already on Sundae").font(.body.weight(.semibold))
+                    Text("They share their weeks with everyone. Follow anyone you'd like to see on Sundae.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 6)
+                    ForEach(suggestedPeople.prefix(8)) { person in
+                        suggestedRow(person)
+                    }
+                }
+                .transition(.opacity)
+            }
+
             VStack(alignment: .leading, spacing: 14) {
                 choice(
                     Glyph.share, "Tell a few friends",
@@ -506,6 +525,47 @@ struct OnboardingView: View {
 
             PrimaryButton(title: "Open Sundae") { next() }
                 .padding(.top, 8)
+        }
+        .task {
+            // Only accounts open to everyone, and nobody you already follow.
+            guard suggestedPeople.isEmpty, let people = try? await model.api.suggestedUsers() else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { suggestedPeople = people }
+        }
+    }
+
+    /// A public account: who they are, and Follow, which takes effect straight away (Following
+    /// takes it back).
+    private func suggestedRow(_ person: ListedPerson) -> some View {
+        let relationship = followed[person.id] ?? person.relationship
+        return HStack(spacing: 8) {
+            UserRow(user: person.user, title: person.user.displayName, subtitle: person.user.handle)
+            FollowButton(relationship: relationship, followsYou: person.followsYou) {
+                toggleFollow(person.user, relationship)
+            }
+            .disabled(following.contains(person.id))
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func toggleFollow(_ user: User, _ relationship: Relationship) {
+        guard following.insert(user.id).inserted else { return }
+        Task {
+            defer { following.remove(user.id) }
+            do {
+                switch relationship {
+                case .notFollowing:
+                    followed[user.id] = try await model.api.follow(userID: user.id)
+                    Haptics.light()
+                case .following, .requested:
+                    try await model.api.unfollow(userID: user.id)
+                    followed[user.id] = .notFollowing
+                case .me, .blocked:
+                    return
+                }
+                model.followsChanged += 1
+            } catch {
+                // The button stays as it was; nothing changed.
+            }
         }
     }
 
