@@ -108,6 +108,8 @@ final class AppModel {
     /// Says when the server refused to renew the session (HTTPClient), and the watch on it.
     private let sessionEnded: AsyncStream<Void>
     private var sessionWatch: Task<Void, Never>?
+    /// While Sundae is on screen, a look at the heart every half minute (watchNotifications).
+    private var notificationWatch: Task<Void, Never>?
     private var isSigningOut = false
 
     private enum Keys {
@@ -349,6 +351,7 @@ final class AppModel {
         if isSignedIn, accountSettings == nil { await loadAccountSettings() }
         // iOS can hand out a new token any time; the server hears of it on each open.
         registerForPush()
+        watchNotifications()
         // A week posted early skips its last call; a new week brings the weekly one back.
         if isSignedIn { scheduleReminders() }
         // Photos taken at saved places since the last look, matched on the phone.
@@ -422,6 +425,29 @@ final class AppModel {
         // on screen: in onboarding, or when a reminder is switched on in Settings.
         scheduleReminders()
         registerForPush()
+        watchNotifications()
+    }
+
+    /// Keeps the heart up to date while Sundae is open: a follow request, a tag or a comment shows
+    /// within half a minute without leaving the app, even when no push arrives (notifications
+    /// turned off, or a push that never came). A push that does arrive refreshes it at once.
+    /// Stops in the background, where pushes and the next open take over.
+    func watchNotifications() {
+        notificationWatch?.cancel()
+        guard isSignedIn else { return }
+        notificationWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled, let self, self.isSignedIn else { return }
+                await self.refreshPendingCount()
+            }
+        }
+    }
+
+    /// Sundae left the screen: no looks until it is back.
+    func wentToBackground() {
+        notificationWatch?.cancel()
+        notificationWatch = nil
     }
 
     // MARK: - Push notifications
@@ -501,6 +527,7 @@ final class AppModel {
         MomentMemory.signedOut(userID: currentUser?.id)
         savedIdeas.signedOut()
         NotificationScheduler.cancelAll()
+        wentToBackground()
         finishOnboarding()
         UserDefaults.standard.removeObject(forKey: Keys.pushRegistered)
         // The server drops this phone's push token with the session.
