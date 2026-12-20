@@ -299,6 +299,9 @@ struct EditProfileSheet: View {
     @State private var error: String?
     @State private var avatarItem: PhotosPickerItem?
     @State private var isUploadingAvatar = false
+    /// "MM-DD", from this phone; saved with the rest when Save is tapped.
+    @State private var birthday: String?
+    @State private var choosingBirthday = false
 
     var body: some View {
         NavigationStack {
@@ -330,6 +333,14 @@ struct EditProfileSheet: View {
                         .autocorrectionDisabled()
                     SettingsFieldRow(label: "Bio", text: $bio, prompt: "A line about you", multiline: true)
                 }
+
+                SettingsGroup(footer: "Just the day and month, kept on this phone for a little surprise on your birthday week. Nobody else sees it.") {
+                    SettingsActionRow(title: "Birthday", value: MomentMemory.spoken(birthday) ?? "Add") { choosingBirthday = true }
+                        .accessibilityIdentifier("birthday")
+                }
+            }
+            .sheet(isPresented: $choosingBirthday) {
+                BirthdaySheet(birthday: $birthday)
             }
             .onChange(of: avatarItem) { _, item in
                 guard let item else { return }
@@ -341,6 +352,8 @@ struct EditProfileSheet: View {
                     Button("Save") {
                         Task {
                             do {
+                                // On this phone, so it is kept even when the rest can't reach Sundae.
+                                model.setBirthday(birthday)
                                 try await model.updateProfile(name: name, username: username.lowercased(), bio: bio)
                                 dismiss()
                             } catch {
@@ -356,6 +369,7 @@ struct EditProfileSheet: View {
                 name = user.name
                 username = user.username
                 bio = user.bio
+                birthday = MomentMemory.birthdayMonthDay
             }
         }
     }
@@ -373,5 +387,61 @@ struct EditProfileSheet: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// The month and day of your birthday, on two wheels. No year: Sundae never keeps one.
+struct BirthdaySheet: View {
+    @Binding var birthday: String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var month = 1
+    @State private var day = 1
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                HStack(spacing: 0) {
+                    Picker("Month", selection: $month) {
+                        ForEach(1...12, id: \.self) { Text(MomentMemory.monthName($0)).tag($0) }
+                    }
+                    Picker("Day", selection: $day) {
+                        ForEach(1...MomentMemory.daysIn(month: month), id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .frame(width: 90)
+                }
+                .pickerStyle(.wheel)
+                if birthday != nil {
+                    Button("Remove my birthday", role: .destructive) {
+                        birthday = nil
+                        dismiss()
+                    }
+                    .buttonStyle(.pill(.quiet, size: .small))
+                }
+            }
+            .padding(.horizontal, Theme.pagePadding)
+            .navigationTitle("Your birthday")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.textButtonTint() }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        birthday = MomentMemory.monthDay(month: month, day: day)
+                        dismiss()
+                    }
+                    .textButtonTint()
+                }
+            }
+            .onChange(of: month) { _, newMonth in
+                // April has no 31st: the wheel keeps to the month's last day.
+                day = min(day, MomentMemory.daysIn(month: newMonth))
+            }
+            .onAppear {
+                let current = MomentMemory.monthAndDay(birthday)
+                month = current?.month ?? Calendar.current.component(.month, from: Date())
+                day = current?.day ?? Calendar.current.component(.day, from: Date())
+            }
+        }
+        .presentationDetents([.height(340)])
+        .presentationBackground(Theme.background)
     }
 }

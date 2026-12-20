@@ -124,7 +124,20 @@ final class AppModel {
     var isSunday: Bool { phase == .sunday }
     /// The user's own birthday week, from the day and month kept on this phone, or an admin's preview.
     var isBirthdayWeek: Bool {
-        (canChangeDay && birthdayWeekPreview) || MomentMemory.isBirthdayWeek(startingOn: currentWeekStart, calendar: clock.calendar)
+        _ = birthdayRevision
+        return (canChangeDay && birthdayWeekPreview) || MomentMemory.isBirthdayWeek(startingOn: currentWeekStart, calendar: clock.calendar)
+    }
+
+    /// Goes up when the birthday kept on this phone changes, so the birthday sundae comes or goes
+    /// at once, here and on the widget.
+    private(set) var birthdayRevision = 0
+
+    /// The user's own birthday, "MM-DD", kept on this phone only; nil takes it away.
+    func setBirthday(_ monthDay: String?) {
+        guard MomentMemory.birthdayMonthDay != monthDay else { return }
+        MomentMemory.birthdayMonthDay = monthDay
+        birthdayRevision += 1
+        syncWidgetPiece()
     }
     /// What stands in the cherry's place today: the birthday sundae all your birthday week, a
     /// holiday's felt piece in its week, or the cherry. The widget wears the same one.

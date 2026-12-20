@@ -46,6 +46,36 @@ enum MomentMemory {
         birthday(birthdayMonthDay, fallsInWeekStarting: weekStart, calendar: calendar)
     }
 
+    /// The month and day in a stored "MM-DD", or nil for none or for one that can't be a birthday.
+    static func monthAndDay(_ monthDay: String?) -> (month: Int, day: Int)? {
+        let parts = (monthDay ?? "").split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 2, (1...12).contains(parts[0]), (1...daysIn(month: parts[0])).contains(parts[1]) else { return nil }
+        return (parts[0], parts[1])
+    }
+
+    /// "MM-DD" for a month and day, the day brought within the month (April 31 is April 30).
+    static func monthDay(month: Int, day: Int) -> String {
+        let month = min(max(month, 1), 12)
+        return String(format: "%02d-%02d", month, min(max(day, 1), daysIn(month: month)))
+    }
+
+    /// The most days a month can have for a birthday, February 29 included.
+    static func daysIn(month: Int) -> Int {
+        [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][min(max(month, 1), 12) - 1]
+    }
+
+    /// "March 14", for showing a stored birthday.
+    static func spoken(_ monthDay: String?) -> String? {
+        guard let parts = monthAndDay(monthDay) else { return nil }
+        return "\(monthName(parts.month)) \(parts.day)"
+    }
+
+    static func monthName(_ month: Int) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        return formatter.monthSymbols[min(max(month, 1), 12) - 1]
+    }
+
     /// "MM-DD" for a date, matching the format friends' birthdays arrive in.
     static func monthDay(_ date: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.month, .day], from: date)
