@@ -28,8 +28,6 @@ struct NotificationsScreen: View {
 struct NotificationsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Tag requests showing their "added to your week" moment before they leave.
-    @State private var approved: Set<ID> = []
     /// Follow requests said yes to here, staying on with a Follow back button.
     @State private var accepted: [ListedPerson] = []
     /// How you stand with people since you followed them from here.
@@ -180,39 +178,8 @@ struct NotificationsView: View {
     private var tagRequests: some View {
         if !store.tagRequests.isEmpty {
             sectionHeader("Tagged you")
-            VStack(spacing: 28) {
-                ForEach(store.tagRequests) { request in
-                    TagRequestCard(request: request, isApproved: approved.contains(request.id)) { approve in
-                        respond(to: request, approve: approve)
-                    }
-                    .transition(.asymmetric(insertion: .opacity, removal: .scale(scale: 0.94).combined(with: .opacity)))
-                }
-            }
-            .padding(.bottom, 12)
-        }
-    }
-
-    /// Approve stamps the photo and shows the chip it will wear on your week, then the card
-    /// folds away and the week it came from is in your feed. Decline just folds away.
-    private func respond(to request: TagRequest, approve: Bool) {
-        if approve {
-            Haptics.success()
-            withAnimation(reduceMotion ? nil : .bouncy(duration: 0.5)) { _ = approved.insert(request.id) }
-        } else {
-            Haptics.light()
-        }
-        Task {
-            if approve, !reduceMotion {
-                try? await Task.sleep(for: .milliseconds(1100))
-            }
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.4)) { store.dismiss(request) }
-            approved.remove(request.id)
-            await store.submit(request, approve: approve)
-            // The week it is from is in the feed now, and your profile shows the photo.
-            if approve {
-                await model.feed.load(refresh: true)
-                model.followsChanged += 1
-            }
+            TagRequestList()
+                .padding(.bottom, 12)
         }
     }
 

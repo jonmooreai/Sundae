@@ -37,6 +37,25 @@ struct MockAPIGateTests {
         #expect(after.count == requests.count - 1)
     }
 
+    /// Someone who has not posted this week still gets the tag, and a yes puts the photo in that
+    /// week on their profile and the friend's week in their feed.
+    @Test func aTagReachesSomeoneWhoHasNotPosted() async throws {
+        let sunday = date(2026, 10, 25)
+        let clock = SundayClock(now: { sunday }, timeZone: zone)
+        let api = MockSundaeAPI(clock: clock)
+        let me = try await api.createAccount(ticket: "mock-signup-ticket", username: "", name: nil).user
+        let week = clock.weekStart()
+        #expect(try await api.myDump(weekStart: week) == nil, "the demo has not posted this week")
+        let request = try #require(try await api.pendingTagRequests().first { $0.weekStart == week })
+        try await api.respondToTag(id: request.tag.id, approve: true)
+        let profile = try await api.profile(userID: me.id)
+        let thisWeek = try #require(profile.weeks.first { $0.weekStart == week })
+        #expect(thisWeek.dump == nil)
+        #expect(thisWeek.tagged.contains { $0.photo.id == request.photo.id })
+        let feed = try await api.feed(olderThan: nil, limit: 30)
+        #expect(feed.contains { $0.id == request.photo.dumpID })
+    }
+
     @Test func feedOpensOnSunday() async throws {
         let api = try await signedInAPI(at: date(2026, 10, 25))
         let feed = try await api.feed(olderThan: nil, limit: 10)

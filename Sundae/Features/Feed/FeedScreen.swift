@@ -54,6 +54,9 @@ struct FeedList: View {
     /// Pulled far enough past the end of this week that letting go loads earlier weeks.
     @State private var releaseToLoad = false
     @State private var scrollPhase: ScrollPhase = .idle
+    @State private var showTags = false
+    /// Photos friends tagged you in, waiting for your yes: answerable here, posted or not.
+    private var tagRequests: [TagRequest] { model.notifications.tagRequests }
     private static let pullDistance: CGFloat = 70
     private var thisWeek: [Dump] { feed.thisWeek(weekStart) }
 
@@ -108,6 +111,12 @@ struct FeedList: View {
                     .accessibilityElement(children: .contain)
 
                     PostYourWeekRow(onPost: onPost)
+                    if !tagRequests.isEmpty {
+                        TagRequestsNote(requests: tagRequests) { showTags = true }
+                            .padding(.horizontal, Theme.pagePadding)
+                            .padding(.top, 12)
+                            .transition(.opacity)
+                    }
                     FeedMoments(open: open)
 
                     if let message = feed.errorMessage {
@@ -175,6 +184,11 @@ struct FeedList: View {
         .refreshable {
             await feed.load(refresh: true)
             await model.compose.load(weekStart: model.currentWeekStart)
+        }
+        .animation(.default, value: tagRequests.isEmpty)
+        .sheet(isPresented: $showTags) {
+            TagRequestsSheet()
+                .environment(model)
         }
         .task {
             await feed.load(refresh: false)

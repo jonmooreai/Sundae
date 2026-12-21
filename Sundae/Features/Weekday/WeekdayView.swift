@@ -31,6 +31,7 @@ struct WeekdayView: View {
     private var nearby: LocalIdeasStore { model.localIdeas }
     private var written: WrittenIdeasStore { model.writtenIdeas }
     private var saved: SavedIdeasStore { model.savedIdeas }
+    private var tagRequests: [TagRequest] { model.notifications.tagRequests }
 
     var body: some View {
         // The stack is what carries the Duo's side strip; everywhere else its bar stays hidden
@@ -138,6 +139,10 @@ struct WeekdayView: View {
         }
         .sheet(isPresented: $showWeek) {
             YourWeekView()
+        }
+        .sheet(isPresented: Binding(get: { model.showsTagRequests }, set: { model.showsTagRequests = $0 })) {
+            TagRequestsSheet()
+                .environment(model)
         }
         .sheet(isPresented: $showSavedIntro) {
             SavedIntroSheet {
@@ -284,6 +289,11 @@ struct WeekdayView: View {
 
     private var actions: some View {
         VStack(spacing: 14) {
+            // Tags from Sunday still waiting for a yes, answerable any day of the week.
+            if !tagRequests.isEmpty {
+                TagRequestsNote(requests: tagRequests) { model.showsTagRequests = true }
+                    .transition(.opacity)
+            }
             HStack(spacing: 12) {
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.35)) {
@@ -332,6 +342,7 @@ struct WeekdayView: View {
         .animation(.default, value: nearby.status)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: store.isCurrentSaved)
         .animation(.default, value: justSaved)
+        .animation(.default, value: tagRequests.isEmpty)
     }
 
     /// Keeps the idea for the week. The first time, a drawer says where it went and what's next.

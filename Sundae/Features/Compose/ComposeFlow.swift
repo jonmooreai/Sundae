@@ -234,8 +234,11 @@ struct SundayPromptStep: View {
     @Binding var path: [ComposeStep]
     @State private var previews: [UIImage] = []
     @State private var preparing = false
+    @State private var showTags = false
 
     private var holiday: HolidaySunday? { model.holidayToday }
+    /// Photos friends tagged you in, waiting for your yes: answerable from here, posted or not.
+    private var tagRequests: [TagRequest] { model.notifications.tagRequests }
     /// Your birthday week first, then a holiday, then any Sunday.
     private var greeting: String {
         if model.isBirthdayWeek { return "Happy birthday week." }
@@ -286,6 +289,11 @@ struct SundayPromptStep: View {
                 }
             } secondary: {
                 VStack(spacing: 4) {
+                    if !tagRequests.isEmpty {
+                        TagRequestsNote(requests: tagRequests) { showTags = true }
+                            .padding(.bottom, 12)
+                            .transition(.opacity)
+                    }
                     PrimaryButton(title: compose.hasPosted ? "Edit your week" : startsFromSaved ? "Start with your saved photos" : "Pick your photos",
                                   isLoading: preparing) {
                         Haptics.light()
@@ -316,6 +324,11 @@ struct SundayPromptStep: View {
             }
         }
         .task { await loadPreviews() }
+        .animation(.default, value: tagRequests.isEmpty)
+        .sheet(isPresented: $showTags) {
+            TagRequestsSheet()
+                .environment(model)
+        }
     }
 
     private var words: some View {

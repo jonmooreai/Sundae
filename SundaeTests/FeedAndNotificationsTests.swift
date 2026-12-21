@@ -234,4 +234,28 @@ struct FeedAndNotificationsTests {
         #expect(apart(a, b) <= 6, "the same picture")
         #expect(apart(a, c) > 6, "a different one")
     }
+
+    /// The note on the Sunday prompt, the feed and the weekday screen names who tagged you, each
+    /// once, and how many photos are waiting.
+    @Test func theTagNoteSaysWhoAndHowMany() {
+        func user(_ id: String, _ name: String) -> User {
+            User(id: id, username: id, name: name, bio: "", avatar: nil, isPublic: false, timezone: "UTC")
+        }
+        let pat = user("u_pat", "Pat Doe"), sam = user("u_sam", "Sam Doe"), lee = user("u_lee", "Lee Doe")
+        var n = 0
+        func request(from tagger: User) -> TagRequest {
+            n += 1
+            let photo = Photo(id: "p_\(n)", dumpID: "d_\(tagger.id)", order: 0, source: .remote(URL(string: "https://example.com/p.jpg")!),
+                              width: 1, height: 1, altText: nil, tags: [])
+            let tag = Tag(id: "t_\(n)", photoID: photo.id, taggerID: tagger.id, taggedUser: user("u_me", "Robin Doe"), status: .pending, respondedAt: nil)
+            return TagRequest(tag: tag, photo: photo, tagger: tagger, weekStart: Date())
+        }
+        #expect(TagRequestsNote.line(for: []) == "")
+        #expect(TagRequestsNote.line(for: [request(from: pat)]) == "Pat tagged you in a photo")
+        #expect(TagRequestsNote.line(for: [request(from: pat), request(from: pat)]) == "Pat tagged you in 2 photos")
+        #expect(TagRequestsNote.line(for: [request(from: pat), request(from: sam), request(from: pat)]) == "Pat and Sam tagged you in 3 photos")
+        let three = [request(from: lee), request(from: pat), request(from: sam), request(from: lee)]
+        #expect(TagRequestsNote.line(for: three) == "Lee and 2 others tagged you in 4 photos")
+        #expect(TagRequestsNote.taggers(three).map(\.id) == ["u_lee", "u_pat", "u_sam"])
+    }
 }

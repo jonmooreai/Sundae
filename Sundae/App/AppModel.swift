@@ -83,6 +83,12 @@ final class AppModel {
     }
     /// Set by a view that wants the shell to switch tabs (the profile's "Post your week" card).
     var requestedTab: SundayTab?
+    /// The photos waiting for your yes, open over the weekday screen: from its note, or from a
+    /// tapped tag notification on a day without the Notifications tab.
+    var showsTagRequests = false
+    /// From a tapped notification until Sundae next leaves the screen: the Sunday prompt stays
+    /// out of the way of what was tapped.
+    private(set) var openedFromNotification = false
     /// Goes up when the user removes a follower or follows or unfollows someone, so a profile
     /// already on screen shows the new counts.
     var followsChanged = 0
@@ -448,6 +454,7 @@ final class AppModel {
     func wentToBackground() {
         notificationWatch?.cancel()
         notificationWatch = nil
+        openedFromNotification = false
     }
 
     // MARK: - Push notifications
@@ -473,8 +480,18 @@ final class AppModel {
         if let waiting = PushTokens.shared.takePendingOpen() { open(waiting) }
     }
 
-    /// A tapped notification lands on the Notifications tab, where every kind of it is listed.
+    /// A tapped notification lands on the Notifications tab, where every kind of it is listed,
+    /// in front of the Sunday prompt. On a weekday, a tag waiting for your yes opens over the
+    /// weekday screen, so it can be answered without waiting for Sunday.
     private func open(_ info: PushInfo) {
+        openedFromNotification = true
+        guard isSunday else {
+            Task {
+                await refreshPendingCount()
+                if info.kind == "tag", !notifications.tagRequests.isEmpty { showsTagRequests = true }
+            }
+            return
+        }
         requestedTab = .notifications
         Task { await refreshPendingCount() }
     }

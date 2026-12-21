@@ -111,10 +111,15 @@ struct SundayShell: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .environment(\.splitLayout, UIDevice.current.userInterfaceIdiom == .pad && sizeClass == .regular && width >= 820)
         .filmGrain()
-        .onChange(of: model.requestedTab) { _, requested in
+        // Initial too: a notification tapped to open Sundae asks before this screen exists.
+        .onChange(of: model.requestedTab, initial: true) { _, requested in
             guard let requested else { return }
             tab = requested
             model.requestedTab = nil
+            // A tapped notification comes in front of the Sunday prompt, unless a post is under way.
+            if requested == .notifications, compose.isPresented, compose.entry == .prompt, compose.draft.isEmpty {
+                compose.dismiss()
+            }
         }
         .fullScreenCover(isPresented: Binding(get: { compose.isPresented }, set: { if !$0 { compose.dismiss() } })) {
             ComposeFlow()
@@ -142,7 +147,8 @@ struct SundayShell: View {
     }
 
     private func presentPromptIfNeeded() {
-        guard !compose.isPresented, compose.shouldShowPrompt(weekStart: model.currentWeekStart) else { return }
+        guard !compose.isPresented, !model.openedFromNotification,
+              compose.shouldShowPrompt(weekStart: model.currentWeekStart) else { return }
         compose.present(.prompt)
     }
 
