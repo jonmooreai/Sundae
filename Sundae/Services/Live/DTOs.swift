@@ -512,6 +512,7 @@ extension DTO.Photo {
         tags = try container.decode([DTO.Tag].self, forKey: .tags)
         hasFingerprint = try? container.decodeIfPresent(Bool.self, forKey: .hasFingerprint)
         madeWithAi = try? container.decodeIfPresent(Bool.self, forKey: .madeWithAi)
+        reactions = try? container.decodeIfPresent(DTO.LossyList<Reaction>.self, forKey: .reactions)
     }
 }
 
