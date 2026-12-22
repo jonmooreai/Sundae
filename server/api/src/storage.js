@@ -20,7 +20,7 @@ function fromBase64(text) {
 
 function d1Storage(db) {
   return {
-    async put(key, bytes) {
+    async put(key, bytes, _type) {
       const statements = [db.prepare('DELETE FROM blob_chunks WHERE key = ?').bind(key)];
       for (let i = 0, idx = 0; i < bytes.length; i += CHUNK, idx++) {
         statements.push(db.prepare('INSERT INTO blob_chunks (key, idx, data) VALUES (?, ?, ?)')
@@ -47,8 +47,8 @@ function d1Storage(db) {
 
 function r2Storage(bucket, fallback) {
   return {
-    async put(key, bytes) {
-      await bucket.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+    async put(key, bytes, contentType = 'image/jpeg') {
+      await bucket.put(key, bytes, { httpMetadata: { contentType } });
     },
     async get(key) {
       const object = await bucket.get(key);

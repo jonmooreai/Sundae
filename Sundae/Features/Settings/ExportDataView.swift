@@ -19,7 +19,7 @@ struct ExportDataView: View {
 
     var body: some View {
         SettingsScreen(title: "Export my data") {
-            Text("A copy of everything you've shared, to keep wherever you like: every week, each photo with its caption, the comments and reactions on them, and who you follow. It all comes in one zip file, with a page you can open in any browser.")
+            Text("A copy of everything you've shared, to keep wherever you like: every week, each photo and clip with its caption, the comments and reactions on them, and who you follow. It all comes in one zip file, with a page you can open in any browser.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -98,7 +98,7 @@ struct ExportDataView: View {
             do {
                 let export = try await api.exportData()
                 progress.done = 0
-                progress.total = export.photos.count
+                progress.total = export.downloads.count
                 stage = .fetching
                 let archive = try await exporter.archive(export, on: today) { [progress] done, total in
                     progress.done = done

@@ -237,6 +237,7 @@ actor MockSundaeAPI: SundaeAPI {
         let late = weekStart == clock.lateWeekStart()
         if !late { try requireSunday() }
         guard (1...DumpDraft.maxPhotos).contains(draft.photos.count) else { throw SundaeError.tooManyPhotos }
+        guard draft.clipCount <= PhotoVideo.maxClips else { throw SundaeError.tooManyClips }
         guard draft.photos.allSatisfy({ $0.taggedUsers.count <= DumpDraft.maxTagsPerPhoto }) else { throw SundaeError.tooManyTags }
         guard draft.caption.count <= DumpDraft.maxCaptionLength else { throw SundaeError.captionTooLong }
         guard late || weekStart == clock.weekStart() else { throw SundaeError.dumpLocked }
@@ -262,7 +263,8 @@ actor MockSundaeAPI: SundaeAPI {
                          width: draftPhoto.width, height: draftPhoto.height,
                          altText: draftPhoto.altText.isEmpty ? nil : draftPhoto.altText,
                          caption: draftPhoto.caption.isEmpty ? nil : draftPhoto.caption, tags: tags,
-                         madeWithAI: draftPhoto.madeWithAI ? true : nil)
+                         madeWithAI: draftPhoto.madeWithAI ? true : nil, reactions: old?.reactions ?? [],
+                         video: draftPhoto.keepsMotion ? (Self.keep(draftPhoto.video) ?? old?.video) : nil)
         }
 
         let dump = Dump(id: dumpID, author: me, weekStart: weekStart, caption: draft.caption,
@@ -741,6 +743,20 @@ actor MockSundaeAPI: SundaeAPI {
         return blocked.compactMap { users[$0] }.sorted { $0.username < $1.username }
     }
 
+    /// A draft's movie moved somewhere that outlasts the draft, as the server keeps it.
+    private static func keep(_ video: PhotoVideo?) -> PhotoVideo? {
+        guard var video else { return nil }
+        guard case .draft(let name) = video.source else { return video }
+        let folder = URL.cachesDirectory.appending(path: "DemoVideos", directoryHint: .isDirectory)
+        let target = folder.appending(path: name)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: target.path) {
+            try? FileManager.default.copyItem(at: video.url, to: target)
+        }
+        video.source = .remote(target)
+        return video
+    }
+
     /// The same shape the server sends, from the demo's own weeks.
     func exportData() async throws -> DataExport {
         func nullable(_ value: String?) -> Any { value.map { $0 as Any } ?? NSNull() }
@@ -760,8 +776,11 @@ actor MockSundaeAPI: SundaeAPI {
                         url = local.absoluteString
                     case .placeholder: url = nil
                     }
+                    var movie: String?
+                    if let video = photo.video, case .remote(let remote) = video.source { movie = remote.absoluteString }
                     let entry: [String: Any] = [
                         "order": photo.order, "url": nullable(url), "width": photo.width, "height": photo.height,
+                        "video_url": nullable(movie), "live": photo.video?.isLive == true,
                         "caption": nullable(photo.caption), "alt_text": nullable(photo.altText),
                         "tagged": photo.visibleTags.filter { !$0.isShared }.map(\.taggedUser.username),
                         "reactions": photo.reactions.map { ["emoji": $0.emoji, "by": $0.user.username] },

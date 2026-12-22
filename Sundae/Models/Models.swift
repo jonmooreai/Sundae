@@ -80,6 +80,8 @@ struct Photo: Identifiable, Hashable, Codable, Sendable {
     var madeWithAI: Bool? = nil
     /// One a person, oldest first.
     var reactions: [PhotoReaction] = []
+    /// A clip, or a Live Photo's movement; the photo is its first frame.
+    var video: PhotoVideo? = nil
 
     /// What `userID` reacted with, if anything.
     func reaction(of userID: ID?) -> String? {
@@ -89,6 +91,46 @@ struct Photo: Identifiable, Hashable, Codable, Sendable {
     var aspectRatio: CGFloat { height == 0 ? 1 : CGFloat(width) / CGFloat(height) }
     /// Tags that should be drawn: pending and approved. Declined and removed tags vanish everywhere.
     var visibleTags: [Tag] { tags.filter { $0.status == .pending || $0.status == .approved } }
+}
+
+/// The movement that goes with a photo: a clip of up to fifteen seconds, which plays on its own
+/// without sound until tapped, or a Live Photo's few seconds, which play while it's pressed.
+struct PhotoVideo: Hashable, Codable, Sendable {
+    enum Source: Hashable, Codable, Sendable {
+        case remote(URL)
+        /// Made on this phone for a post not sent yet: a file in `PhotoVideo.draftFolder`, by
+        /// name, since the app's folder moves between launches.
+        case draft(String)
+    }
+
+    var source: Source
+    var seconds: Double
+    var isLive: Bool
+
+    /// Clips a week can hold, the same as the server.
+    static let maxClips = 3
+    /// The longest clip, in seconds. A longer one keeps its first fifteen.
+    static let maxClipSeconds: Double = 15
+    /// A Live Photo moves for about three seconds; anything past this is left out.
+    static let maxLiveSeconds: Double = 5
+
+    var url: URL {
+        switch source {
+        case .remote(let url): url
+        case .draft(let name): Self.draftFolder.appending(path: name)
+        }
+    }
+
+    /// "0:12"
+    var lengthLabel: String {
+        let whole = max(Int(seconds.rounded()), 1)
+        return "\(whole / 60):\(String(format: "%02d", whole % 60))"
+    }
+
+    /// Movies made for posts not sent yet. Kept until the post is sent or the draft is cleared.
+    static var draftFolder: URL {
+        URL.applicationSupportDirectory.appending(path: "DraftVideos", directoryHint: .isDirectory)
+    }
 }
 
 /// One person's reaction to one photo.
@@ -314,6 +356,13 @@ struct DraftPhoto: Identifiable, Hashable, Codable, Sendable {
     var replaces: ID? = nil
     /// The original file said it was made with AI. Friends see a quiet note on it.
     var madeWithAI: Bool = false
+    /// A clip or a Live Photo's movement. Photos that move aren't edited.
+    var video: PhotoVideo? = nil
+    /// A Live Photo can go as a still instead: its movement stays on the phone.
+    var keepsMotion = true
+
+    /// The movement to post with it, if any.
+    var postedVideo: PhotoVideo? { keepsMotion ? video : nil }
 }
 
 /// A photo's source and size before it was edited.
@@ -406,6 +455,8 @@ extension DraftPhoto {
         edits = try container.decodeIfPresent(PhotoEdits.self, forKey: .edits)
         replaces = try container.decodeIfPresent(ID.self, forKey: .replaces)
         madeWithAI = try container.decodeIfPresent(Bool.self, forKey: .madeWithAI) ?? false
+        video = try container.decodeIfPresent(PhotoVideo.self, forKey: .video)
+        keepsMotion = try container.decodeIfPresent(Bool.self, forKey: .keepsMotion) ?? true
     }
 }
 
@@ -422,6 +473,17 @@ struct DumpDraft: Hashable, Codable, Sendable {
     var isEmpty: Bool { photos.isEmpty }
     var canAddMore: Bool { photos.count < Self.maxPhotos }
     var remainingSlots: Int { max(0, Self.maxPhotos - photos.count) }
+    /// Clips in the week; Live Photos don't count.
+    var clipCount: Int { photos.filter { $0.postedVideo?.isLive == false }.count }
+
+    /// Movies made on this phone that this draft still needs.
+    var draftVideoNames: Set<String> {
+        Set(photos.compactMap { photo in
+            guard case .draft(let name) = photo.video?.source else { return nil }
+            return name
+        })
+    }
+    var canAddClip: Bool { clipCount < PhotoVideo.maxClips && canAddMore }
 }
 
 struct Report: Hashable, Codable, Sendable {
@@ -558,6 +620,7 @@ enum SundaeError: LocalizedError, Equatable {
     case sundayClosed
     case dumpLocked
     case tooManyPhotos
+    case tooManyClips
     case tooManyTags
     case captionTooLong
     case notAuthorized
@@ -578,6 +641,7 @@ enum SundaeError: LocalizedError, Equatable {
         case .dumpLocked: "Sundae has wrapped up, so this week is all set."
         case .invalidPhoto: "We couldn't open that photo. Want to try another?"
         case .tooManyPhotos: "A week holds up to \(DumpDraft.maxPhotos) photos. Pick your favorites."
+        case .tooManyClips: "A week holds up to three clips. Pick the ones you love most."
         case .tooManyTags: "You can tag up to \(DumpDraft.maxTagsPerPhoto) people per photo."
         case .captionTooLong: "Captions fit up to \(DumpDraft.maxCaptionLength) characters."
         case .notAuthorized: "Sorry, that isn't something you can do here."

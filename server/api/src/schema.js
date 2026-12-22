@@ -15,7 +15,9 @@
 // 10: whether a photo was made with AI, as the poster's phone read it from the file (COLUMNS).
 // 11: the phones to tell about tags, comments, likes and follows (devices).
 // 12: reactions on single photos (photo_reactions), one a person a photo.
-export const SCHEMA_VERSION = '12';
+// 13: clips and Live Photos: a movie with a photo (video_key, video_seconds, live) and the length
+//     of an uploaded movie (uploads.seconds) (COLUMNS).
+export const SCHEMA_VERSION = '13';
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -44,7 +46,7 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS blocks_blocked ON blocks (blocked_id)`,
   `CREATE TABLE IF NOT EXISTS uploads (
      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, object_key TEXT NOT NULL, byte_size INTEGER NOT NULL,
-     width INTEGER, height INTEGER, expires_at INTEGER NOT NULL, uploaded INTEGER NOT NULL DEFAULT 0)`,
+     width INTEGER, height INTEGER, expires_at INTEGER NOT NULL, uploaded INTEGER NOT NULL DEFAULT 0, seconds REAL)`,
   `CREATE INDEX IF NOT EXISTS uploads_user ON uploads (user_id, expires_at)`,
   `CREATE TABLE IF NOT EXISTS dumps (
      id TEXT PRIMARY KEY, author_id TEXT NOT NULL, week_start TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '',
@@ -54,7 +56,7 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS photos (
      id TEXT PRIMARY KEY, dump_id TEXT NOT NULL, ord INTEGER NOT NULL, object_key TEXT NOT NULL,
      width INTEGER NOT NULL, height INTEGER NOT NULL, alt_text TEXT, upload_id TEXT UNIQUE, caption TEXT, fingerprint TEXT,
-     made_with_ai INTEGER NOT NULL DEFAULT 0)`,
+     made_with_ai INTEGER NOT NULL DEFAULT 0, video_key TEXT, video_seconds REAL, live INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS photos_dump ON photos (dump_id)`,
   `CREATE TABLE IF NOT EXISTS tags (
      id TEXT PRIMARY KEY, photo_id TEXT NOT NULL, tagger_id TEXT NOT NULL, tagged_user_id TEXT NOT NULL,
@@ -102,6 +104,10 @@ export const COLUMNS = [
   { table: 'tags', column: 'duplicate', sql: 'ALTER TABLE tags ADD COLUMN duplicate INTEGER NOT NULL DEFAULT 0' },
   { table: 'tags', column: 'duplicate_of', sql: 'ALTER TABLE tags ADD COLUMN duplicate_of TEXT' },
   { table: 'photos', column: 'made_with_ai', sql: 'ALTER TABLE photos ADD COLUMN made_with_ai INTEGER NOT NULL DEFAULT 0' },
+  { table: 'photos', column: 'video_key', sql: 'ALTER TABLE photos ADD COLUMN video_key TEXT' },
+  { table: 'photos', column: 'video_seconds', sql: 'ALTER TABLE photos ADD COLUMN video_seconds REAL' },
+  { table: 'photos', column: 'live', sql: 'ALTER TABLE photos ADD COLUMN live INTEGER NOT NULL DEFAULT 0' },
+  { table: 'uploads', column: 'seconds', sql: 'ALTER TABLE uploads ADD COLUMN seconds REAL' },
 ];
 
 let ready = null;

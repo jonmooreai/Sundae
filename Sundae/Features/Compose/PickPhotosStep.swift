@@ -72,6 +72,12 @@ struct PickPhotosStep: View {
             reload()
         }
         .onChange(of: scope) { _, _ in reload() }
+        .alert(compose.clipNote?.title ?? "", isPresented: Binding(get: { compose.clipNote != nil },
+                                                                  set: { if !$0 { compose.clipNote = nil } })) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(compose.clipNote?.message ?? "")
+        }
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
             Task {
@@ -115,7 +121,7 @@ struct PickPhotosStep: View {
     private var otherAlbum: some View {
         VStack(spacing: 0) {
             PhotosPicker(selection: $pickerItems, maxSelectionCount: remaining, selectionBehavior: .ordered,
-                         matching: .images, photoLibrary: .shared()) {
+                         matching: .any(of: [.images, .videos]), photoLibrary: .shared()) {
                 HStack(spacing: 8) {
                     Icon(Glyph.photos, size: 18)
                     Text("Choose from another album")
@@ -158,6 +164,16 @@ struct PickPhotosStep: View {
                         Rectangle().strokeBorder(Color.accentColor, lineWidth: 3)
                     }
                 }
+                .overlay(alignment: .bottomLeading) {
+                    if asset.mediaType == .video {
+                        Text(PhotoVideo(source: .draft(""), seconds: asset.duration, isLive: false).lengthLabel)
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.5), radius: 2)
+                            .padding(6)
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     ZStack {
                         Circle()
@@ -176,7 +192,7 @@ struct PickPhotosStep: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("library-cell")
-        .accessibilityLabel(index.map { "Selected, number \($0 + 1)" } ?? "Photo")
+        .accessibilityLabel(index.map { "Selected, number \($0 + 1)" } ?? (asset.mediaType == .video ? "Clip" : "Photo"))
     }
 
     // MARK: - Permission
@@ -209,7 +225,7 @@ struct PickPhotosStep: View {
                 .buttonStyle(.pill(.primary, fullWidth: true))
             }
             PhotosPicker(selection: $pickerItems, maxSelectionCount: remaining, selectionBehavior: .ordered,
-                         matching: .images, photoLibrary: .shared()) {
+                         matching: .any(of: [.images, .videos]), photoLibrary: .shared()) {
                 Text("Choose from Photos instead")
             }
             .buttonStyle(.pill(.quiet, fullWidth: true))
@@ -224,9 +240,9 @@ struct PickPhotosStep: View {
         guard library.isAuthorized else { return }
         switch scope {
         case .week:
-            library.loadAssets(from: model.composeWeekStart, to: model.clock.weekEnd(containing: model.composeWeekStart))
+            library.loadAssets(from: model.composeWeekStart, to: model.clock.weekEnd(containing: model.composeWeekStart), clips: true)
         case .all:
-            library.loadAllAssets()
+            library.loadAllAssets(clips: true)
         }
         for asset in library.assets { assetsByID[asset.localIdentifier] = asset }
     }
@@ -235,22 +251,40 @@ struct PickPhotosStep: View {
         let id = asset.localIdentifier
         if let index = selected.firstIndex(of: id) {
             selected.remove(at: index)
+        } else if asset.mediaType == .video, clipsPicked >= PhotoVideo.maxClips {
+            compose.clipNote = .limit
         } else if remaining > 0 {
             selected.append(id)
             Haptics.light()
         }
     }
 
+    /// Clips picked in the grid, and clips already in the week from anywhere else.
+    private var clipsPicked: Int {
+        selected.filter { assetsByID[$0]?.mediaType == .video }.count + compose.nonLibraryClipCount
+    }
+
     /// Re-encodes what you picked, drops what you unpicked, keeps them in the order you tapped
-    /// them, and moves on.
+    /// them, and moves on. A clip becomes a small movie and its first frame; a Live Photo keeps
+    /// its few seconds of movement.
     private func next() async {
         isPreparing = true
         for assetID in compose.libraryPhotoIDs.keys where !selected.contains(assetID) {
             compose.removeLibraryAsset(assetID)
         }
         for assetID in selected where compose.libraryPhotoIDs[assetID] == nil {
-            guard let asset = assetsByID[assetID], let data = await library.imageData(for: asset) else { continue }
-            await compose.importLibraryData(data, assetID: assetID, takenAt: asset.creationDate)
+            guard let asset = assetsByID[assetID] else { continue }
+            if asset.mediaType == .video {
+                guard let made = await VideoProcessor.clip(assetID: assetID) else {
+                    compose.clipNote = .trouble
+                    continue
+                }
+                compose.addLibraryClip(made, assetID: assetID, takenAt: asset.creationDate)
+            } else {
+                guard let data = await library.imageData(for: asset) else { continue }
+                let motion = asset.mediaSubtypes.contains(.photoLive) ? await VideoProcessor.liveMotion(assetID: assetID) : nil
+                await compose.importLibraryData(data, assetID: assetID, takenAt: asset.creationDate, video: motion)
+            }
         }
         compose.orderLibraryPhotos(selected)
         isPreparing = false

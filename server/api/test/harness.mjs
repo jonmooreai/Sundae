@@ -115,8 +115,8 @@ export async function server({ photos } = {}) {
   let busiest = { queries: 0, path: '' };
   const origin = 'https://sundae-api.test';
 
-  function request(method, path, { token, json, bytes } = {}) {
-    const headers = {};
+  function request(method, path, { token, json, bytes, headers: extra = {} } = {}) {
+    const headers = { ...extra };
     if (token) headers.authorization = `Bearer ${token}`;
     let body;
     if (json !== undefined) { headers['content-type'] = 'application/json'; body = JSON.stringify(json); }
