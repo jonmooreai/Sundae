@@ -23,17 +23,25 @@ final class PhotoLibrary {
         status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
     }
 
-    /// Images taken in [start, end), oldest first so the default order is chronological.
-    func loadAssets(from start: Date, to end: Date) {
+    /// Photos, and clips too where they can be picked.
+    private static func kinds(clips: Bool) -> NSPredicate {
+        clips ? NSPredicate(format: "mediaType == %d OR mediaType == %d",
+                            PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
+              : NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+    }
+
+    /// Photos taken in [start, end), and clips when asked, oldest first so the default order is
+    /// chronological.
+    func loadAssets(from start: Date, to end: Date, clips: Bool = false) {
         guard isAuthorized else {
             assets = []
             return
         }
         let options = PHFetchOptions()
-        options.predicate = NSPredicate(
-            format: "creationDate >= %@ AND creationDate < %@ AND mediaType == %d",
-            start as NSDate, end as NSDate, PHAssetMediaType.image.rawValue
-        )
+        options.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            NSPredicate(format: "creationDate >= %@ AND creationDate < %@", start as NSDate, end as NSDate),
+            Self.kinds(clips: clips),
+        ])
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         let result = PHAsset.fetchAssets(with: options)
         var list: [PHAsset] = []
@@ -43,13 +51,13 @@ final class PhotoLibrary {
     }
 
     /// The whole library, newest first, capped so the grid stays quick.
-    func loadAllAssets(limit: Int = 600) {
+    func loadAllAssets(limit: Int = 600, clips: Bool = false) {
         guard isAuthorized else {
             assets = []
             return
         }
         let options = PHFetchOptions()
-        options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        options.predicate = Self.kinds(clips: clips)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         options.fetchLimit = limit
         let result = PHAsset.fetchAssets(with: options)

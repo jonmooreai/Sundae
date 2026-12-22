@@ -4,6 +4,7 @@ import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Where the full-screen posting flow starts.
 enum ComposeEntry: Equatable {
@@ -65,6 +66,8 @@ final class ComposeStore {
     }
 
     func reset() {
+        // A post waiting for the network still needs its movies.
+        VideoProcessor.clearDrafts(keeping: pendingStore.load()?.draft.draftVideoNames ?? [])
         draft = DumpDraft()
         existingDump = nil
         loadedWeekStart = nil
@@ -106,6 +109,33 @@ final class ComposeStore {
     /// Draft photos that did not come from the camera roll grid (an existing dump, the Photos picker, a drop).
     var nonLibraryPhotoCount: Int {
         draft.photos.count - libraryPhotoIDs.count
+    }
+
+    /// A word about a clip that couldn't join the week, while it's showing.
+    var clipNote: ClipNote?
+
+    enum ClipNote: Equatable {
+        case limit, trouble
+
+        var title: String {
+            switch self {
+            case .limit: "A week holds up to three clips"
+            case .trouble: "That clip didn't come through"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .limit: "Pick the ones you love most. Photos and Live Photos can still join them, and a longer clip keeps its first fifteen seconds."
+            case .trouble: "Something went wrong getting it ready. Try it again in a moment, or share a photo from it instead."
+            }
+        }
+    }
+
+    /// Clips in the draft that did not come from the camera roll grid.
+    var nonLibraryClipCount: Int {
+        let fromGrid = Set(libraryPhotoIDs.values)
+        return draft.photos.filter { $0.video?.isLive == false && !fromGrid.contains($0.id) }.count
     }
 
     /// Loads this week's dump if one exists. An in-progress draft is never thrown away within its
@@ -165,6 +195,25 @@ final class ComposeStore {
         isImporting = true
         defer { isImporting = false }
         for item in items.prefix(draft.remainingSlots) {
+            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                // A clip, while the week has room for one.
+                guard draft.canAddClip else {
+                    clipNote = .limit
+                    continue
+                }
+                guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
+                    clipNote = .trouble
+                    continue
+                }
+                let made = await VideoProcessor.clip(at: movie.url)
+                try? FileManager.default.removeItem(at: movie.url)
+                if let made {
+                    append(made.poster, takenAt: nil, video: made.video)
+                } else {
+                    clipNote = .trouble
+                }
+                continue
+            }
             guard let data = try? await item.loadTransferable(type: Data.self),
                   let processed = await PhotoProcessor.processInBackground(data) else { continue }
             append(processed, takenAt: nil, madeWithAI: await Self.madeWithAI(data))
@@ -181,16 +230,33 @@ final class ComposeStore {
         append(processed, takenAt: Date())
     }
 
-    func importLibraryData(_ data: Data, assetID: String, takenAt: Date?) async {
+    /// A photo from the grid; `video` is a Live Photo's movement, when it has one.
+    func importLibraryData(_ data: Data, assetID: String, takenAt: Date?, video: PhotoVideo? = nil) async {
         guard libraryPhotoIDs[assetID] == nil, draft.canAddMore else { return }
         isImporting = true
         defer { isImporting = false }
         guard let processed = await PhotoProcessor.processInBackground(data) else { return }
         var photo = DraftPhoto(source: .data(processed.data), width: processed.width, height: processed.height, takenAt: takenAt)
+        photo.video = video
         photo.madeWithAI = await Self.madeWithAI(data)
         if photo.madeWithAI { madeWithAINudge.append(photo.id) }
         libraryPhotoIDs[assetID] = photo.id
         draft.photos.append(photo)
+    }
+
+    /// A clip from the grid: its first frame is the photo.
+    func addLibraryClip(_ made: VideoProcessor.Made, assetID: String, takenAt: Date?) {
+        guard libraryPhotoIDs[assetID] == nil, draft.canAddClip else { return }
+        var photo = DraftPhoto(source: .data(made.poster.data), width: made.poster.width, height: made.poster.height, takenAt: takenAt)
+        photo.video = made.video
+        libraryPhotoIDs[assetID] = photo.id
+        draft.photos.append(photo)
+    }
+
+    /// A Live Photo's movement on or off. Off, it goes as a still photo.
+    func setMotion(for id: ID, on: Bool) {
+        guard let index = draft.photos.firstIndex(where: { $0.id == id }), draft.photos[index].video?.isLive == true else { return }
+        draft.photos[index].keepsMotion = on
     }
 
     /// Sunday's head start: the photos kept with saved ideas, in the order taken, each starting
@@ -222,9 +288,10 @@ final class ComposeStore {
     }
 
     /// At the end: photos keep the order they were picked in.
-    func append(_ processed: ProcessedPhoto, takenAt: Date?, madeWithAI: Bool = false) {
+    func append(_ processed: ProcessedPhoto, takenAt: Date?, madeWithAI: Bool = false, video: PhotoVideo? = nil) {
         guard draft.canAddMore else { return }
         var photo = DraftPhoto(source: .data(processed.data), width: processed.width, height: processed.height, takenAt: takenAt)
+        photo.video = video
         photo.madeWithAI = madeWithAI
         if madeWithAI { madeWithAINudge.append(photo.id) }
         draft.photos.append(photo)
@@ -367,6 +434,8 @@ final class ComposeStore {
             justPosted = true
             queuedOffline = false
             pendingStore.clear()
+            // Sent: the movies made for it are on the server now.
+            VideoProcessor.clearDrafts()
             NotificationScheduler.cancelLastCallForThisWeek()
             Haptics.success()
             return dump
@@ -418,7 +487,7 @@ extension DumpDraft {
             DraftPhoto(id: photo.id, source: photo.source, width: photo.width, height: photo.height,
                        // A friend's tag shown on this copy is theirs, not one to send back as the author's.
                        taggedUsers: photo.visibleTags.filter { !$0.isShared }.map(\.taggedUser), altText: photo.altText ?? "", takenAt: nil,
-                       caption: photo.caption ?? "", madeWithAI: photo.madeWithAI == true)
+                       caption: photo.caption ?? "", madeWithAI: photo.madeWithAI == true, video: photo.video)
         }
         caption = dump.caption
         commentsEnabled = dump.commentsEnabled

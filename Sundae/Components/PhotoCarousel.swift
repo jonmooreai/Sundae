@@ -29,6 +29,8 @@ struct PhotoCarousel: View {
     /// The photo whose six reactions are open, if any.
     @State private var reactingTo: ID?
     @State private var reactors: Photo?
+    /// A finger held on a Live Photo, which plays it.
+    @GestureState private var livePressed = false
     @State private var screenFrame = ScreenFrame()
     /// Where an iPhone Duo's crease crosses the photos when the phone is part open, in the
     /// carousel's own space. The photo stays put (Apple asks for small adjustments, not
@@ -112,8 +114,10 @@ struct PhotoCarousel: View {
 
     /// One page: the photo with its gestures and what VoiceOver hears.
     private func page(_ photo: Photo, at offset: Int) -> some View {
-        face(photo)
+        face(photo, at: offset)
             .contentShape(Rectangle())
+            // Pressing a Live Photo plays it; a tap or a swipe still does what it always does.
+            .simultaneousGesture(livePress, including: photo.video?.isLive == true ? .all : .subviews)
             .pinchToZoom(photo.source, frame: { screenFrame.rect }, cornerRadius: cornerRadius,
                          zoom: zoom, reduceMotion: reduceMotion)
             // Declared first so two quick taps read as one double tap, not two singles.
@@ -138,10 +142,23 @@ struct PhotoCarousel: View {
             }
     }
 
-    /// The photo, its caption and its tags.
-    private func face(_ photo: Photo) -> some View {
+    private var livePress: some Gesture {
+        LongPressGesture(minimumDuration: 0.2)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .updating($livePressed) { value, state, _ in
+                if case .second(true, _) = value { state = true }
+            }
+    }
+
+    /// The photo, its movement, its caption and its tags.
+    private func face(_ photo: Photo, at offset: Int) -> some View {
         ZStack(alignment: .bottomLeading) {
             PhotoView(source: photo.source, contentMode: .fit)
+                .overlay {
+                    if let video = photo.video {
+                        PhotoMotion(video: video, isCurrent: index == offset, pressed: livePressed && index == offset)
+                    }
+                }
             if !photo.visibleTags.isEmpty {
                 // The badge stays put; the people stack up above it, clear of the page dots.
                 VStack(alignment: .leading, spacing: 6) {
@@ -157,7 +174,8 @@ struct PhotoCarousel: View {
         }
         .overlay(alignment: .topLeading) {
             if photo.madeWithAI == true {
-                MadeWithAINote().padding(10)
+                // Below the LIVE badge when there is one.
+                MadeWithAINote().padding(10).padding(.top, photo.video?.isLive == true ? 26 : 0)
             }
         }
         .overlay(alignment: captionAlignment) {
@@ -231,6 +249,9 @@ struct PhotoCarousel: View {
 
     private func accessibilityLabel(for photo: Photo, position: Int) -> String {
         var parts: [String] = ["Photo \(position + 1) of \(photos.count)"]
+        if let video = photo.video {
+            parts.append(video.isLive ? "Live Photo, press and hold to play" : "Clip, \(Int(video.seconds.rounded())) seconds")
+        }
         if let caption = photo.caption, !caption.isEmpty { parts.append(caption) }
         if let alt = photo.altText, !alt.isEmpty { parts.append(alt) }
         let names = photo.visibleTags.map(\.taggedUser.displayName)

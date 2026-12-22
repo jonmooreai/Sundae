@@ -59,14 +59,17 @@ Nothing, for a group this size.
 | Worker requests | 100,000 a day | a few thousand on a Sunday |
 | D1 database | 500 MB, 5 million rows read a day | a few MB a year |
 | D1 queries | 50 per request | the busiest request makes 18 (the tests fail past 50) |
-| R2 photos | 10 GB, a million uploads a month | about 1 MB a photo |
+| R2 photos | 10 GB, a million uploads a month | about 1 MB a photo, 2 to 8 MB a clip |
 
 Past a free allowance, the Worker and D1 stop answering until the next day rather than bill.
 R2 is the only piece that can bill, and only for storage. Every photo is read through the
 Worker, whose 100,000 requests a day keep reads under R2's free 10 million a month, and there
 are no download fees. Only posted photos are kept: uploads never posted are deleted daily,
-each person can upload at most 150 a day, and a week holds at most 15. 10 GB is roughly ten
-thousand photos; past that, storage is $0.015 per GB a month.
+each person can upload at most 150 a day, and a week holds at most 15, three of them clips of
+up to 15 seconds (a Live Photo's few seconds add about 1 MB). 10 GB is roughly ten thousand
+photos, or a dozen friends sharing a few clips every week for a couple of years; past that,
+storage is $0.015 per GB a month. A clip playing is read a piece at a time, each piece one
+Worker request.
 
 ## 1. Switch on R2 (done)
 

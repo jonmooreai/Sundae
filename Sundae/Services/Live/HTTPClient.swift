@@ -165,6 +165,8 @@ actor HTTPClient {
             case "sunday_closed": return SundaeError.sundayClosed
             case "dump_locked": return SundaeError.dumpLocked
             case "too_many_photos": return SundaeError.tooManyPhotos
+            case "too_many_videos": return SundaeError.tooManyClips
+            case "invalid_video", "video_too_long": return SundaeError.invalidPhoto
             case "too_many_tags": return SundaeError.tooManyTags
             case "caption_too_long": return SundaeError.captionTooLong
             case "invalid_code": return SundaeError.invalidCode

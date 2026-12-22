@@ -241,7 +241,7 @@ struct OnboardingView: View {
             .frame(height: 50)
             .clipShape(Capsule())
             .disabled(isWorking || isPreview)
-            .opacity(isWorking ? 0.5 : 1)
+            .opacity(isWorking || isPreview ? 0.4 : 1)
 
             if isPreview {
                 previewNote("You're signed in already, so this one is just for looking.")

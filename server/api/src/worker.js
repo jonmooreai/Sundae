@@ -7,6 +7,7 @@ import { ensureSchema } from './schema.js';
 import { storage } from './storage.js';
 import { PRIVACY_HTML } from './privacy.js';
 import { stripJpegMetadata } from './jpeg.js';
+import { mp4HasLocation, mp4Seconds } from './mp4.js';
 import { pushConfigured, sendPush } from './push.js';
 
 const ACCESS_SECONDS = 15 * 60;
@@ -19,6 +20,12 @@ const SIGNUP_SECONDS = 60 * 60;
 const REFRESH_GRACE_SECONDS = 60;
 // The app sends 2048 px JPEGs of about 1 MB. These bound what a buggy or misused client can store.
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+// A clip: up to three a week, fifteen seconds each, made small on the phone first. A Live
+// Photo's few seconds of movement don't count toward the three.
+const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
+const MAX_CLIPS = 3;
+const MAX_CLIP_SECONDS = 15;
+const MAX_LIVE_SECONDS = 5;
 const MAX_UPLOADS_PER_DAY = 150;
 const MAX_PHOTOS = 15;
 // A line or two under one photo, and the same under each photo of one idea.
@@ -538,6 +545,7 @@ async function updateMe(ctx) {
   const me = ctx.me;
   if (input.avatar_upload_id) {
     const upload = await ownUpload(ctx, String(input.avatar_upload_id));
+    if (isMovie(upload.object_key)) fail(400, 'invalid_photo', 'A profile picture is a photo.');
     const old = me.avatar_key;
     await ctx.db.prepare('UPDATE users SET avatar_key = ? WHERE id = ?').bind(upload.object_key, me.id).run();
     if (old && old !== upload.object_key) await storage(ctx.env).deleteMany([old]);
@@ -587,7 +595,8 @@ async function deleteMe(ctx) {
   const mine = '(SELECT id FROM dumps WHERE author_id = ?1)';
   const { results } = await db.prepare(`
     SELECT object_key FROM uploads WHERE user_id = ?1
-    UNION SELECT object_key FROM photos WHERE dump_id IN ${mine}`).bind(me).all();
+    UNION SELECT object_key FROM photos WHERE dump_id IN ${mine}
+    UNION SELECT video_key FROM photos WHERE dump_id IN ${mine} AND video_key IS NOT NULL`).bind(me).all();
   const keys = new Set(results.map((r) => r.object_key));
   if (ctx.me.avatar_key) keys.add(ctx.me.avatar_key);
   await db.batch([
@@ -754,7 +763,7 @@ async function exportMe(ctx) {
       comments_enabled: week.comments_enabled,
       photos: week.photos.map((p) => ({
         order: p.order, url: p.url, width: p.width, height: p.height, caption: p.caption, alt_text: p.alt_text,
-        made_with_ai: p.made_with_ai,
+        made_with_ai: p.made_with_ai, video_url: p.video_url, video_seconds: p.video_seconds, live: p.live,
         tagged: p.tags.filter((t) => t.status === 'approved' && !t.shared).map((t) => t.tagged_user.username),
         reactions: p.reactions.map((r) => ({ emoji: r.emoji, by: r.user.username })),
       })),
@@ -876,9 +885,12 @@ async function suggested(ctx) {
 
 async function createUpload(ctx) {
   const input = await body(ctx.request);
-  if (input.content_type !== 'image/jpeg') fail(400, 'invalid_photo', 'Photos are uploaded as JPEG.');
+  const video = input.content_type === 'video/mp4';
+  if (input.content_type !== 'image/jpeg' && !video) fail(400, 'invalid_photo', 'Photos are uploaded as JPEG, clips as MP4.');
   const size = Number(input.byte_size);
-  if (!Number.isInteger(size) || size <= 0 || size > MAX_UPLOAD_BYTES) fail(400, 'invalid_photo', 'That photo is too large.');
+  if (!Number.isInteger(size) || size <= 0 || size > (video ? MAX_VIDEO_BYTES : MAX_UPLOAD_BYTES)) {
+    fail(400, video ? 'invalid_video' : 'invalid_photo', video ? 'That clip is too large.' : 'That photo is too large.');
+  }
   const exp = Math.floor(ctx.now.getTime() / 1000) + UPLOAD_SECONDS;
   const id = newId('up');
   // Counted and written in one statement, so requests sent together cannot all see room for one
@@ -886,7 +898,7 @@ async function createUpload(ctx) {
   const inserted = await ctx.db.prepare(`
     INSERT INTO uploads (id, user_id, object_key, byte_size, width, height, expires_at)
       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE (SELECT COUNT(*) FROM uploads WHERE user_id = ?2 AND expires_at > ?8) < ?9`)
-    .bind(id, ctx.me.id, `${id}.jpg`, size, pixels(input.width), pixels(input.height), exp, exp - 24 * 3600, MAX_UPLOADS_PER_DAY).run();
+    .bind(id, ctx.me.id, `${id}.${video ? 'mp4' : 'jpg'}`, size, pixels(input.width), pixels(input.height), exp, exp - 24 * 3600, MAX_UPLOADS_PER_DAY).run();
   if (!inserted.meta?.changes) fail(429, 'too_many_uploads', 'That is a lot of photos for one day. Try again tomorrow.');
   const url = `${ctx.origin}/v1/uploads/${id}?e=${exp}&s=${await hmac(ctx.secret, `u|${id}|${exp}`)}`;
   return json({ upload_id: id, url, headers: {}, expires_at: new Date(exp * 1000).toISOString() });
@@ -900,15 +912,27 @@ async function receiveUpload(ctx, id) {
   if (!upload || !upload.user_id) fail(404, 'not_found');
   if (upload.uploaded) return empty();
   const bytes = new Uint8Array(await ctx.request.arrayBuffer());
-  if (!bytes.length || bytes.length > Math.min(MAX_UPLOAD_BYTES, upload.byte_size + 1024)) fail(400, 'invalid_photo', 'Unexpected size.');
-  const clean = stripJpegMetadata(bytes);
-  if (!clean) fail(400, 'invalid_photo', 'Not a JPEG, or over 4096 pixels a side.');
+  const video = isMovie(upload.object_key);
+  if (!bytes.length || bytes.length > Math.min(video ? MAX_VIDEO_BYTES : MAX_UPLOAD_BYTES, upload.byte_size + 1024)) fail(400, 'invalid_photo', 'Unexpected size.');
+  let clean = bytes;
+  let seconds = null;
+  if (video) {
+    // Movies are kept as the phone made them, so they are checked instead: an MP4, short, and
+    // with no place in it.
+    seconds = mp4Seconds(bytes);
+    if (seconds === null) fail(400, 'invalid_video', 'Not an MP4 movie.');
+    if (seconds > MAX_CLIP_SECONDS + 0.5) fail(400, 'video_too_long', 'Clips are up to 15 seconds.');
+    if (mp4HasLocation(bytes)) fail(400, 'invalid_video', 'That clip still has where it was filmed in it.');
+  } else {
+    clean = stripJpegMetadata(bytes);
+    if (!clean) fail(400, 'invalid_photo', 'Not a JPEG, or over 4096 pixels a side.');
+  }
   // Claimed before anything is written, so a second PUT on the same ticket, however long its
   // body took, or one still arriving after the account was deleted, writes nothing.
-  const claim = await ctx.db.prepare("UPDATE uploads SET uploaded = 1 WHERE id = ? AND uploaded = 0 AND user_id != ''").bind(id).run();
+  const claim = await ctx.db.prepare("UPDATE uploads SET uploaded = 1, seconds = ? WHERE id = ? AND uploaded = 0 AND user_id != ''").bind(seconds, id).run();
   if (!claim.meta?.changes) return empty();
   try {
-    await storage(ctx.env).put(upload.object_key, clean);
+    await storage(ctx.env).put(upload.object_key, clean, video ? 'video/mp4' : 'image/jpeg');
   } catch (error) {
     await ctx.db.prepare('UPDATE uploads SET uploaded = 0 WHERE id = ?').bind(id).run();
     throw error;
@@ -929,7 +953,24 @@ async function serveMedia(ctx, encodedKey) {
   if (!exp || exp * 1000 < ctx.now.getTime() || !sameString(sig, await hmac(ctx.secret, `m|${key}|${exp}`))) fail(403, 'forbidden');
   const bytes = await storage(ctx.env).get(key);
   if (!bytes) fail(404, 'not_found');
-  return new Response(bytes, { headers: { ...SECURITY_HEADERS, 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=3600' } });
+  const headers = { ...SECURITY_HEADERS, 'content-type': isMovie(key) ? 'video/mp4' : 'image/jpeg', 'cache-control': 'private, max-age=3600', 'accept-ranges': 'bytes' };
+  // A player asks for a movie a piece at a time.
+  const range = /^bytes=(\d*)-(\d*)$/.exec(ctx.request.headers.get('range') || '');
+  if (range && (range[1] || range[2])) {
+    let start = range[1] ? Number(range[1]) : Math.max(bytes.length - Number(range[2]), 0);
+    let end = range[1] && range[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
+    if (start >= bytes.length || start > end) {
+      return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${bytes.length}` } });
+    }
+    return new Response(bytes.subarray(start, end + 1), {
+      status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${bytes.length}` },
+    });
+  }
+  return new Response(bytes, { headers });
+}
+
+function isMovie(key) {
+  return key.endsWith('.mp4');
 }
 
 async function ownUpload(ctx, uploadId) {
@@ -987,6 +1028,9 @@ async function photosJSON(ctx, photos) {
       width: pixels(photo.width) || 1, height: pixels(photo.height) || 1, alt_text: photo.alt_text || null,
       caption: photo.caption || null, tags: photoTags, has_fingerprint: Boolean(photo.fingerprint),
       made_with_ai: Boolean(photo.made_with_ai),
+      video_url: photo.video_key ? await mediaUrl(ctx, photo.video_key) : null,
+      video_seconds: photo.video_key ? Math.round((photo.video_seconds || 0) * 10) / 10 : null,
+      live: Boolean(photo.video_key && photo.live),
       reactions: await Promise.all(reactions
         .filter((r) => r.photo_id === photo.id && !blocked.has(r.user_id) && people.has(r.user_id))
         .map(async (r) => ({ emoji: r.emoji, user: await userJSON(ctx, people.get(r.user_id)) }))),
@@ -1103,15 +1147,21 @@ async function saveDump(ctx, week) {
   const nowIso = ctx.now.toISOString();
   const commentsEnabled = input.comments_enabled === false ? 0 : 1;
   const uploadIds = [...new Set(inputs.map((p) => p.upload_id).filter(Boolean).map(String))];
+  const videoIds = [...new Set(inputs.map((p) => p.video_upload_id).filter(Boolean).map(String))];
   const found = await db.prepare('SELECT * FROM dumps WHERE author_id = ? AND week_start = ?').bind(me.id, week).first();
   const dumpId = found?.id ?? newId('d');
   const weekDump = '(SELECT id FROM dumps WHERE author_id = ? AND week_start = ?)';
-  const [{ results: existing }, { results: uploads }, { results: claimed }, people] = await Promise.all([
+  const [{ results: existing }, { results: uploads }, { results: claimed }, people, { results: moviesInUse }] = await Promise.all([
     db.prepare('SELECT * FROM photos WHERE dump_id = ?').bind(dumpId).all(),
-    db.prepare('SELECT * FROM uploads WHERE user_id = ? AND uploaded = 1 AND id IN (SELECT value FROM json_each(?))').bind(me.id, JSON.stringify(uploadIds)).all(),
+    db.prepare('SELECT * FROM uploads WHERE user_id = ? AND uploaded = 1 AND id IN (SELECT value FROM json_each(?))')
+      .bind(me.id, JSON.stringify([...uploadIds, ...videoIds])).all(),
     db.prepare(`SELECT photos.*, dumps.author_id AS claim_author, dumps.week_start AS claim_week FROM photos JOIN dumps ON dumps.id = photos.dump_id
       WHERE photos.upload_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(uploadIds)).all(),
     taggable(ctx),
+    videoIds.length
+      ? db.prepare(`SELECT p.id, p.video_key FROM photos p JOIN uploads u ON u.object_key = p.video_key WHERE u.id IN (SELECT value FROM json_each(?))`)
+        .bind(JSON.stringify(videoIds)).all()
+      : { results: [] },
   ]);
   const { results: currentTags } = existing.length
     ? await db.prepare('SELECT * FROM tags WHERE photo_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(existing.map((p) => p.id))).all()
@@ -1131,7 +1181,7 @@ async function saveDump(ctx, week) {
       row = existing.find((p) => p.upload_id === uploadId) || null;
       if (!row) {
         const upload = uploads.find((u) => u.id === uploadId);
-        if (!upload) fail(400, 'invalid_photo', 'That photo did not finish uploading.');
+        if (!upload || isMovie(upload.object_key)) fail(400, 'invalid_photo', 'That photo did not finish uploading.');
         const claim = claimed.find((c) => c.upload_id === uploadId);
         if (claim && (claim.claim_author !== me.id || claim.claim_week !== week)) fail(400, 'invalid_photo', 'That photo is already in another week.');
         if (claim) {
@@ -1142,10 +1192,20 @@ async function saveDump(ctx, week) {
           // The photo's id comes from its upload's, so saves sent together that each add this
           // upload add one photo, and none of them takes the others' away.
           row = { id: `p_${uploadId.replace(/^up_/, '')}`, object_key: upload.object_key, width: pixels(upload.width) || 1, height: pixels(upload.height) || 1, upload_id: uploadId, isNew: true };
+          // A clip, or a Live Photo's movement: the photo is its first frame.
+          if (photo.video_upload_id) {
+            const movie = uploads.find((u) => u.id === String(photo.video_upload_id));
+            if (!movie || !isMovie(movie.object_key)) fail(400, 'invalid_video', 'That clip did not finish uploading.');
+            if (moviesInUse.some((p) => p.video_key === movie.object_key && p.id !== row.id)) fail(400, 'invalid_video', 'That clip is already in a week.');
+            row.live = photo.live === true ? 1 : 0;
+            if (row.live && (movie.seconds ?? 0) > MAX_LIVE_SECONDS + 0.5) fail(400, 'video_too_long', 'A Live Photo moves for a few seconds at most.');
+            row.video_key = movie.object_key;
+            row.video_seconds = movie.seconds ?? 0;
+          }
           // Made with AI: what the poster's phone read in the file before it was stripped.
-          writes.push(db.prepare(`INSERT OR IGNORE INTO photos (id, dump_id, ord, object_key, width, height, alt_text, upload_id, caption, fingerprint, made_with_ai) VALUES (?, ${weekDump}, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          writes.push(db.prepare(`INSERT OR IGNORE INTO photos (id, dump_id, ord, object_key, width, height, alt_text, upload_id, caption, fingerprint, made_with_ai, video_key, video_seconds, live) VALUES (?, ${weekDump}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
             .bind(row.id, me.id, week, index, row.object_key, width || row.width, height || row.height, alt, uploadId, caption,
-              fingerprintOf(photo.fingerprint), photo.made_with_ai === true ? 1 : 0));
+              fingerprintOf(photo.fingerprint), photo.made_with_ai === true ? 1 : 0, row.video_key ?? null, row.video_seconds ?? null, row.live ?? 0));
         }
         existing.push(row);
       }
@@ -1175,6 +1235,8 @@ async function saveDump(ctx, week) {
     writes.push(...tagWrites(ctx, row.id, current, photo.tagged_user_ids, allowed));
   }
   if (!kept.length) fail(400, 'bad_request', 'None of those photos finished uploading.');
+  const clips = kept.map((id) => existing.find((p) => p.id === id)).filter((p) => p?.video_key && !p.live).length;
+  if (clips > MAX_CLIPS) fail(400, 'too_many_videos', 'Up to three clips a week.');
 
   // Whatever in the week this save does not keep goes before any photo is added, chosen by what
   // is kept rather than by what was read: saves sent together cannot each add fifteen, as the
@@ -1193,7 +1255,7 @@ async function saveDump(ctx, week) {
     db.prepare('DELETE FROM photo_reactions WHERE photo_id NOT IN (SELECT id FROM photos) AND photo_id IN (SELECT value FROM json_each(?))')
       .bind(JSON.stringify(existing.filter((p) => !p.isNew).map((p) => p.id))),
   ]);
-  await storage(ctx.env).deleteMany(removed.map((p) => p.object_key));
+  await storage(ctx.env).deleteMany(photoKeys(removed));
   await markDuplicates(ctx, week);
   await notifyNewTags(ctx, dumpId);
   if (!found && !late) await notifyFirstShare(ctx, week);
@@ -1380,7 +1442,7 @@ async function deleteDump(ctx, id) {
   const dump = await ctx.db.prepare('SELECT * FROM dumps WHERE id = ?').bind(id).first();
   if (!dump || dump.author_id !== ctx.me.id) fail(404, 'not_found');
   const db = ctx.db;
-  const { results: photos } = await db.prepare('SELECT object_key FROM photos WHERE dump_id = ?').bind(id).all();
+  const { results: photos } = await db.prepare('SELECT object_key, video_key FROM photos WHERE dump_id = ?').bind(id).all();
   await db.batch([
     db.prepare('DELETE FROM tags WHERE photo_id IN (SELECT id FROM photos WHERE dump_id = ?)').bind(id),
     db.prepare('DELETE FROM photo_reactions WHERE photo_id IN (SELECT id FROM photos WHERE dump_id = ?)').bind(id),
@@ -1390,8 +1452,13 @@ async function deleteDump(ctx, id) {
     db.prepare('DELETE FROM likes WHERE dump_id = ?').bind(id),
     db.prepare('DELETE FROM dumps WHERE id = ?').bind(id),
   ]);
-  await storage(ctx.env).deleteMany(photos.map((p) => p.object_key));
+  await storage(ctx.env).deleteMany(photoKeys(photos));
   return empty();
+}
+
+/** A photo's files: the picture, and its movie when it has one. */
+function photoKeys(photos) {
+  return photos.flatMap((p) => (p.video_key ? [p.object_key, p.video_key] : [p.object_key]));
 }
 
 async function likeDump(ctx, id) {
@@ -1816,6 +1883,7 @@ export async function cleanUp(env, now = new Date()) {
   const { results } = await env.DB.prepare(`
     SELECT id, object_key FROM uploads WHERE expires_at < ?
       AND object_key NOT IN (SELECT object_key FROM photos)
+      AND object_key NOT IN (SELECT video_key FROM photos WHERE video_key IS NOT NULL)
       AND object_key NOT IN (SELECT avatar_key FROM users WHERE avatar_key IS NOT NULL)
     LIMIT 500`).bind(nowSeconds - 2 * 24 * 3600).all();
   // Photos first: if that fails, the rows stay for tomorrow's run.
