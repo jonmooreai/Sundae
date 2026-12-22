@@ -107,8 +107,7 @@ struct SettingsView: View {
 
             SettingsGroup(title: "Your data", footer: "Deleting removes everything right away.") {
                 SettingsLinkRow(title: "Privacy") { PrivacyView() }
-                SettingsActionRow(title: "Export my data", value: "Soon") { }
-                    .disabled(true)
+                SettingsLinkRow(title: "Export my data") { ExportDataView() }
                 SettingsActionRow(title: "Delete account", isDestructive: true) {
                     Task { if await freshAuthentication() { confirmDelete = true } }
                 }

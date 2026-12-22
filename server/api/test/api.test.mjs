@@ -1167,3 +1167,54 @@ test('an edited photo keeps the reactions it had', async () => {
   assert.notEqual(edited.body.photos[0].id, photo.id);
   assert.deepEqual(edited.body.photos[0].reactions.map((r) => r.emoji), ['❤️']);
 });
+
+test('an export has every week with its photos, captions and comments, and nothing from anyone blocked', async () => {
+  const s = await server();
+  const { jon, maya } = await friends(s);
+  const theo = await s.signUp('apple-theo', 'theo', 'Theo');
+  await mutual(s, jon, theo);
+  const up = await uploadPhoto(s, jon);
+  const week = (await s.call('PUT', 'v1/me/dumps/2026-10-19', {
+    token: jon.token,
+    json: { caption: 'Market and a long walk', photos: [{ upload_id: up, caption: 'Peaches', tagged_user_ids: [maya.user.id] }] },
+  })).body;
+  await s.call('PUT', `v1/photos/${week.photos[0].id}/reaction`, { token: maya.token, json: { emoji: '🥹' } });
+  await s.call('PUT', `v1/dumps/${week.id}/like`, { token: theo.token });
+  await s.call('POST', `v1/dumps/${week.id}/comments`, { token: maya.token, json: { body: 'Those peaches' } });
+  await s.call('POST', `v1/dumps/${week.id}/comments`, { token: theo.token, json: { body: 'Save me one' } });
+  const mayas = await postWeek(s, maya);
+  await s.call('POST', `v1/dumps/${mayas.id}/comments`, { token: jon.token, json: { body: 'Lovely week' } });
+  // Theo blocks Jon: what Theo wrote leaves Jon's export.
+  await s.call('POST', `v1/users/${jon.user.id}/block`, { token: theo.token });
+
+  const res = await s.call('GET', 'v1/me/export', { token: jon.token });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const out = res.body;
+  assert.equal(out.account.username, 'jon');
+  assert.equal(out.account.settings.notify_tags, true);
+  assert.ok(out.account.joined_at);
+  assert.equal(out.weeks.length, 1);
+  const [only] = out.weeks;
+  assert.equal(only.week_start, '2026-10-19');
+  assert.equal(only.caption, 'Market and a long walk');
+  assert.equal(only.photos[0].caption, 'Peaches');
+  assert.ok(only.photos[0].url.includes('/v1/media/'), 'each photo comes with an address to fetch it');
+  assert.deepEqual(only.photos[0].reactions, [{ emoji: '🥹', by: 'maya' }]);
+  assert.deepEqual(only.comments.map((c) => [c.by, c.body]), [['maya', 'Those peaches']]);
+  assert.deepEqual(only.liked_by, []);
+  assert.deepEqual(out.comments_you_wrote.map((c) => [c.week_of, c.body]), [['maya', 'Lovely week']]);
+  assert.deepEqual(out.following, ['maya']);
+  assert.deepEqual(out.followers, ['maya']);
+  assert.equal(JSON.stringify(out).includes('theo'), false, 'nothing of someone blocked either way');
+
+  // The photo's address opens the photo.
+  const photo = await s.call('GET', only.photos[0].url.replace(/^https?:\/\/[^/]+\//, ''), { raw: true });
+  assert.equal(photo.status, 200);
+  assert.equal(photo.headers.get('content-type'), 'image/jpeg');
+
+  // Any day of the week, not only Sunday; and only your own.
+  s.setNow(WEDNESDAY);
+  await refresh(s, jon);
+  assert.equal((await s.call('GET', 'v1/me/export', { token: jon.token })).status, 200);
+  assert.equal((await s.call('GET', 'v1/me/export')).status, 401);
+});

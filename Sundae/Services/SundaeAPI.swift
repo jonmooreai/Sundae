@@ -87,6 +87,8 @@ protocol SundaeAPI: Sendable {
     func unblock(userID: ID) async throws
     /// Everyone you have blocked, so any of them can be unblocked.
     func blockedUsers() async throws -> [User]
+    /// A copy of everything you have shared, for Settings, Export my data. Any day.
+    func exportData() async throws -> DataExport
     func report(_ report: Report) async throws
     /// This phone's push token, for tags, comments, likes and follows. `environment` is
     /// "sandbox" for a build Xcode installed and "production" otherwise (PushEnvironment).

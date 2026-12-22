@@ -741,6 +741,54 @@ actor MockSundaeAPI: SundaeAPI {
         return blocked.compactMap { users[$0] }.sorted { $0.username < $1.username }
     }
 
+    /// The same shape the server sends, from the demo's own weeks.
+    func exportData() async throws -> DataExport {
+        func nullable(_ value: String?) -> Any { value.map { $0 as Any } ?? NSNull() }
+        let me = try requireSignedIn()
+        var bytes: [URL: Data] = [:]
+        let iso = Date.ISO8601FormatStyle()
+        let weeks: [[String: Any]] = dumps.values.filter { $0.author.id == me.id }
+            .sorted { $0.weekStart > $1.weekStart }
+            .map { dump in
+                let photos: [[String: Any]] = dump.photos.map { photo in
+                    var url: String?
+                    switch photo.source {
+                    case .remote(let remote): url = remote.absoluteString
+                    case .data(let data):
+                        let local = URL(string: "mock://photo/\(photo.id)")!
+                        bytes[local] = data
+                        url = local.absoluteString
+                    case .placeholder: url = nil
+                    }
+                    let entry: [String: Any] = [
+                        "order": photo.order, "url": nullable(url), "width": photo.width, "height": photo.height,
+                        "caption": nullable(photo.caption), "alt_text": nullable(photo.altText),
+                        "tagged": photo.visibleTags.filter { !$0.isShared }.map(\.taggedUser.username),
+                        "reactions": photo.reactions.map { ["emoji": $0.emoji, "by": $0.user.username] },
+                    ]
+                    return entry
+                }
+                let said: [[String: String]] = (comments[dump.id] ?? []).map {
+                    ["by": $0.author.username, "body": $0.body, "created_at": iso.format($0.createdAt)]
+                }
+                let week: [String: Any] = [
+                    "week_start": DTO.weekString(dump.weekStart), "shared_at": iso.format(dump.createdAt),
+                    "caption": nullable(dump.caption.isEmpty ? nil : dump.caption), "photos": photos,
+                    "liked_by": dump.likedBy.map(\.username), "comments": said,
+                ]
+                return week
+            }
+        let record: [String: Any] = [
+            "exported_at": iso.format(clock.now()),
+            "account": ["id": me.id, "username": me.username, "name": me.name, "bio": me.bio],
+            "weeks": weeks,
+            "following": follows.filter { $0.followerID == me.id && $0.status == .accepted }.compactMap { users[$0.followeeID]?.username }.sorted(),
+            "followers": follows.filter { $0.followeeID == me.id && $0.status == .accepted }.compactMap { users[$0.followerID]?.username }.sorted(),
+        ]
+        let json = try JSONSerialization.data(withJSONObject: record)
+        return try DataExport.decode(json, bytes: bytes)
+    }
+
     func report(_ report: Report) async throws {
         _ = try requireSignedIn()
         // Reports go to the moderation queue on the server. Nothing to do locally.

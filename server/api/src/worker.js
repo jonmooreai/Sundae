@@ -188,6 +188,7 @@ async function route(ctx, method, parts) {
     case 'POST users/:/block': return block(ctx, b);
     case 'DELETE users/:/block': return unblock(ctx, b);
     case 'GET me/blocked': return blockedPeople(ctx);
+    case 'GET me/export': return exportMe(ctx);
     // Your own week, any day; saving it is open on Sunday, and on Monday morning for the week
     // that just ended (saveDump).
     case 'GET me/dumps/:': return myDump(ctx, c);
@@ -718,6 +719,52 @@ async function following(ctx) {
     SELECT * FROM users WHERE ${NOT_BLOCKED} AND id IN (SELECT followee_id FROM follows WHERE follower_id = ?1 AND status = 'accepted')
     ORDER BY username`).bind(ctx.me.id).all();
   return json(await usersJSON(ctx, results));
+}
+
+/** A copy of everything the caller has shared, for Settings, Export my data: their account and
+ * settings, every week they posted with its photos (addresses good for six hours, for the phone
+ * to fetch at once), captions, tags, reactions, likes and the comments on it, the comments they
+ * wrote on other weeks, and who they follow and who follows them. Nothing anyone blocked either
+ * way wrote. */
+async function exportMe(ctx) {
+  const me = ctx.me;
+  const db = ctx.db;
+  const [{ results: dumps }, { results: comments }, { results: written }, { results: follows }] = await Promise.all([
+    db.prepare('SELECT * FROM dumps WHERE author_id = ? ORDER BY week_start DESC').bind(me.id).all(),
+    db.prepare(`
+      SELECT c.*, u.username FROM comments c JOIN dumps d ON d.id = c.dump_id JOIN users u ON u.id = c.author_id
+      WHERE d.author_id = ?1 AND c.author_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?1)
+        AND c.author_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?1)
+      ORDER BY c.created_at`).bind(me.id).all(),
+    db.prepare(`
+      SELECT c.*, d.week_start, u.username AS week_of FROM comments c JOIN dumps d ON d.id = c.dump_id JOIN users u ON u.id = d.author_id
+      WHERE c.author_id = ?1 AND d.author_id != ?1 ORDER BY c.created_at`).bind(me.id).all(),
+    db.prepare(`
+      SELECT f.follower_id, f.followee_id, u.username FROM follows f
+      JOIN users u ON u.id = CASE WHEN f.follower_id = ?1 THEN f.followee_id ELSE f.follower_id END
+      WHERE (f.follower_id = ?1 OR f.followee_id = ?1) AND f.status = 'accepted' ORDER BY u.username`).bind(me.id).all(),
+  ]);
+  const weeks = await dumpsJSON(ctx, dumps);
+  const commentJSON = (c) => ({ by: c.username, body: c.body, created_at: c.created_at, ...(c.edited_at ? { edited_at: c.edited_at } : {}) });
+  return json({
+    exported_at: ctx.now.toISOString(),
+    account: { ...(await meJSON(ctx, me)), joined_at: me.created_at, settings: settingsOf(me) },
+    weeks: weeks.map((week) => ({
+      week_start: week.week_start, shared_at: week.created_at, caption: week.caption, posted_late: week.posted_late,
+      comments_enabled: week.comments_enabled,
+      photos: week.photos.map((p) => ({
+        order: p.order, url: p.url, width: p.width, height: p.height, caption: p.caption, alt_text: p.alt_text,
+        made_with_ai: p.made_with_ai,
+        tagged: p.tags.filter((t) => t.status === 'approved' && !t.shared).map((t) => t.tagged_user.username),
+        reactions: p.reactions.map((r) => ({ emoji: r.emoji, by: r.user.username })),
+      })),
+      liked_by: week.liked_by.map((u) => u.username),
+      comments: comments.filter((c) => c.dump_id === week.id).map(commentJSON),
+    })),
+    comments_you_wrote: written.map((c) => ({ week_of: c.week_of, week_start: c.week_start, body: c.body, created_at: c.created_at })),
+    following: follows.filter((f) => f.follower_id === me.id).map((f) => f.username),
+    followers: follows.filter((f) => f.followee_id === me.id).map((f) => f.username),
+  });
 }
 
 /** Takes away someone's follow of the caller, or their request. Asking again is a new request

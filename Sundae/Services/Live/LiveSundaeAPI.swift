@@ -342,6 +342,10 @@ actor LiveSundaeAPI: SundaeAPI {
         return users.map(\.model)
     }
 
+    func exportData() async throws -> DataExport {
+        try DataExport.decode(try await client.getData("v1/me/export"))
+    }
+
     func report(_ report: Report) async throws {
         let body = DTO.ReportBody(targetType: report.target.rawValue, targetId: report.targetID,
                                   reason: report.reason.rawValue, note: report.note.isEmpty ? nil : report.note)

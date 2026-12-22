@@ -128,6 +128,7 @@ Server rules: `week_start` must be the caller's current week and today must be S
 | POST | `users/{id}/block` | removes follows and tags both ways, and each one's comments and likes on the other's weeks and comments |
 | DELETE | `users/{id}/block` | unblocks. What the block removed stays removed. Fine for someone not blocked. Any day |
 | GET | `me/blocked` | `[user]`, everyone the caller blocked, by username. Any day |
+| GET | `me/export` | Everything the caller has shared, for Settings, Export my data. Any day. `{exported_at, account: {...me, joined_at, settings}, weeks: [{week_start, shared_at, caption, posted_late, comments_enabled, photos: [{order, url, width, height, caption, alt_text, made_with_ai, tagged: [username], reactions: [{emoji, by}]}], liked_by: [username], comments: [{by, body, created_at, edited_at?}]}], comments_you_wrote: [{week_of, week_start, body, created_at}], following: [username], followers: [username]}`, newest week first. Photo addresses last six hours; the phone fetches them at once and zips everything with data.json and a page to look through. Nothing from anyone blocked either way |
 | POST | `reports` | `{target_type: photo|dump|comment|profile, target_id, reason, note?}` |
 
 ## Shapes

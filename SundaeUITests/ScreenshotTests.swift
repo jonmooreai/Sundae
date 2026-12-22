@@ -375,6 +375,22 @@ class ScreenshotTests: XCTestCase {
                 let back = app.navigationBars.buttons.element(boundBy: 0)
                 if back.waitForExistence(timeout: 3) { back.tap() }
             }
+            // Export my data, made from the demo's weeks, through to the share button.
+            let export = app.buttons["Export my data"].firstMatch
+            for _ in 0..<5 where !(export.exists && export.isHittable) { app.swipeUp() }
+            if export.exists && export.isHittable {
+                export.tap()
+                snap(app, "09-settings-export", settle: 1.5)
+                let start = app.buttons["export-start"].firstMatch
+                if start.waitForExistence(timeout: 4) {
+                    start.tap()
+                    if app.buttons["export-share"].firstMatch.waitForExistence(timeout: 60) {
+                        snap(app, "09-settings-export-ready", settle: 1)
+                    }
+                }
+                let back = app.navigationBars.buttons.element(boundBy: 0)
+                if back.waitForExistence(timeout: 3) { back.tap() }
+            }
             let done = app.buttons["Done"].firstMatch
             if done.waitForExistence(timeout: 3) { done.tap() }
         }
