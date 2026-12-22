@@ -14,7 +14,8 @@
 // 9: which of their own photos that is (tags.duplicate_of), so the tag shows on it (COLUMNS).
 // 10: whether a photo was made with AI, as the poster's phone read it from the file (COLUMNS).
 // 11: the phones to tell about tags, comments, likes and follows (devices).
-export const SCHEMA_VERSION = '11';
+// 12: reactions on single photos (photo_reactions), one a person a photo.
+export const SCHEMA_VERSION = '12';
 
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -71,6 +72,10 @@ export const SCHEMA = [
      comment_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT, PRIMARY KEY (comment_id, user_id))`,
   // Cherries on photos came and went; none are kept.
   `DROP TABLE IF EXISTS photo_cherries`,
+  // One reaction a person a photo, from a small fixed set (REACTIONS in worker.js).
+  `CREATE TABLE IF NOT EXISTS photo_reactions (
+     photo_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (photo_id, user_id))`,
+  `CREATE INDEX IF NOT EXISTS photo_reactions_user ON photo_reactions (user_id)`,
   `CREATE TABLE IF NOT EXISTS suggestions_done (
      user_id TEXT NOT NULL, suggestion_id TEXT NOT NULL, done_on TEXT NOT NULL, PRIMARY KEY (user_id, suggestion_id))`,
   `CREATE TABLE IF NOT EXISTS reports (

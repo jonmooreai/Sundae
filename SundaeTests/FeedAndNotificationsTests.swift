@@ -99,7 +99,10 @@ struct FeedAndNotificationsTests {
         #expect(ActivityRow.phrase(for: item(.follow)) == "started following you.")
         #expect(ActivityRow.phrase(for: item(.tag)) == "tagged you in a photo.")
         #expect(ActivityRow.phrase(for: item(.followRequest)) == "asked to follow you, and you said yes.")
-        for kind in [ActivityItem.Kind.like, .comment, .reply, .mention, .commentLike, .tag, .follow, .followRequest, .followAccepted, .tagApproved] {
+        var reacted = item(.reaction)
+        reacted.emoji = "🥹"
+        #expect(ActivityRow.phrase(for: reacted) == "reacted 🥹 to your photo.")
+        for kind in [ActivityItem.Kind.like, .comment, .reply, .mention, .commentLike, .tag, .follow, .followRequest, .followAccepted, .tagApproved, .reaction] {
             #expect(!ActivityRow.phrase(for: item(kind, "Hi")).contains("!"), "no exclamation marks")
         }
     }
@@ -257,5 +260,90 @@ struct FeedAndNotificationsTests {
         let three = [request(from: lee), request(from: pat), request(from: sam), request(from: lee)]
         #expect(TagRequestsNote.line(for: three) == "Lee and 2 others tagged you in 4 photos")
         #expect(TagRequestsNote.taggers(three).map(\.id) == ["u_lee", "u_pat", "u_sam"])
+    }
+}
+
+/// "We were all there", from this week's posts.
+struct SharedMomentTests {
+    private func person(_ id: String, _ name: String) -> User {
+        User(id: id, username: name.lowercased(), name: name, bio: "", avatar: nil, isPublic: false, timezone: "UTC")
+    }
+
+    private func week(_ author: User, _ photos: [[User]]) -> Dump {
+        Dump(id: "d_\(author.id)", author: author, weekStart: Date(timeIntervalSince1970: 0), caption: "", createdAt: Date(),
+             lockedAt: nil,
+             photos: photos.enumerated().map { index, tagged in
+                 Photo(id: "p_\(author.id)_\(index)", dumpID: "d_\(author.id)", order: index, source: .placeholder(seed: index),
+                       width: 10, height: 10, altText: nil,
+                       tags: tagged.map { Tag(id: "t_\(author.id)_\(index)_\($0.id)", photoID: "p_\(author.id)_\(index)",
+                                              taggerID: author.id, taggedUser: $0, status: .approved, respondedAt: nil) })
+             },
+             commentsEnabled: true, likedBy: [], likedByMe: false, commentCount: 0)
+    }
+
+    @Test func friendsWhoTaggedEachOtherMakeOneMoment() throws {
+        let me = person("u_me", "Pat Doe"), sam = person("u_sam", "Sam Lee"), lee = person("u_lee", "Lee Park")
+        let ana = person("u_ana", "Ana Ruiz")
+        let dumps = [
+            week(me, [[sam], []]),
+            week(sam, [[me], [me, lee]]),
+            week(lee, [[]]),
+            // Ana tagged someone who didn't post: no moment for that.
+            week(ana, [[person("u_zed", "Zed")]]),
+        ]
+        let moments = SharedMoment.find(in: dumps + [dumps[1]], me: me.id)
+        #expect(moments.count == 1)
+        let moment = try #require(moments.first)
+        #expect(moment.people.map(\.id) == ["u_me", "u_lee", "u_sam"], "you first, then by name")
+        #expect(moment.title(me: me.id) == "You, Lee and Sam were all there")
+        // Taken in turn: your first, then Sam's first, then Sam's second.
+        #expect(moment.shots.map(\.photo.id) == ["p_u_me_0", "p_u_sam_0", "p_u_sam_1"])
+    }
+
+    @Test func aTagOneWayIsNotAMoment() {
+        let me = person("u_me", "Pat Doe"), sam = person("u_sam", "Sam Lee")
+        #expect(SharedMoment.find(in: [week(me, [[sam]]), week(sam, [[]])], me: me.id).isEmpty)
+        // Both ways, it is.
+        let both = SharedMoment.find(in: [week(me, [[sam]]), week(sam, [[me]])], me: nil)
+        #expect(both.first?.title(me: nil) == "Pat and Sam were both there")
+    }
+
+    @Test func manyPeopleAreNamedTwoAndTheRest() {
+        let people = ["Ana", "Bo", "Cy", "Di"].enumerated().map { person("u_\($0.offset)", $0.element) }
+        let dumps = people.enumerated().map { index, author in week(author, [[people[(index + 1) % people.count]]]) }
+        let moment = SharedMoment.find(in: dumps, me: nil).first
+        #expect(moment?.title(me: nil) == "Ana, Bo and 2 others were all there")
+    }
+}
+
+/// Reactions on one photo.
+struct PhotoReactionTests {
+    @Test func theSummaryPutsTheMostGivenFirst() {
+        let pat = User(id: "u_pat", username: "pat", name: "Pat", bio: "", avatar: nil, isPublic: false, timezone: "UTC")
+        let sam = User(id: "u_sam", username: "sam", name: "Sam", bio: "", avatar: nil, isPublic: false, timezone: "UTC")
+        let lee = User(id: "u_lee", username: "lee", name: "Lee", bio: "", avatar: nil, isPublic: false, timezone: "UTC")
+        let reactions = [PhotoReaction(emoji: "🔥", user: pat), PhotoReaction(emoji: "❤️", user: sam), PhotoReaction(emoji: "🔥", user: lee)]
+        #expect(PhotoReaction.summary(reactions) == ["🔥", "❤️"])
+        #expect(ReactionPill.label(reactions) == "3 reactions, 🔥 ❤️")
+        #expect(ReactionPill.label([]) == "React")
+    }
+
+    @Test func reactingChangesOnlyYourOwn() async throws {
+        let api = MockSundaeAPI(clock: SundayClock(now: { Date(timeIntervalSince1970: 1_792_944_000) }, timeZone: TimeZone(identifier: "UTC")!))
+        let me = try await api.createAccount(ticket: "mock-signup-ticket", username: "", name: nil).user
+        let feed = try await api.feed(olderThan: nil, limit: 30)
+        let friends = try #require(feed.first { $0.author.id != me.id && !$0.photos.isEmpty })
+        let photo = friends.photos[0]
+        let reacted = try await api.setReaction(photoID: photo.id, emoji: "🥹")
+        #expect(reacted.reaction(of: me.id) == "🥹")
+        let changed = try await api.setReaction(photoID: photo.id, emoji: "👏")
+        #expect(changed.reactions.filter { $0.user.id == me.id }.map(\.emoji) == ["👏"])
+        let gone = try await api.setReaction(photoID: photo.id, emoji: nil)
+        #expect(gone.reaction(of: me.id) == nil)
+        await #expect(throws: SundaeError.notFound) { _ = try await api.setReaction(photoID: photo.id, emoji: "🍕") }
+        // The week, locally, as the feed shows it at once.
+        let local = friends.reacting(photoID: photo.id, emoji: "❤️", as: me)
+        #expect(local.photos[0].reaction(of: me.id) == "❤️")
+        #expect(local.photos.dropFirst() == friends.photos.dropFirst())
     }
 }

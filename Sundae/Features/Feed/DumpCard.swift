@@ -32,7 +32,7 @@ struct DumpCard: View {
                 if !dump.likedByMe { onLike() }
             }, onTapTag: { user in
                 open(.profile(user.id))
-            })
+            }, me: model.currentUser?.id, onReact: reactHandler)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
@@ -110,6 +110,15 @@ struct DumpCard: View {
                 open(.profile(user.id))
             })
             .environment(model)
+        }
+    }
+
+    /// Reactions on Sunday, when the feed is open; shown at once, put back if the server disagrees.
+    private var reactHandler: ((Photo, String?) -> Void)? {
+        guard model.isSunday else { return nil }
+        let feed = model.feed, dumpID = dump.id, me = model.currentUser
+        return { photo, emoji in
+            Task { await feed.react(photoID: photo.id, in: dumpID, emoji: emoji, me: me) }
         }
     }
 

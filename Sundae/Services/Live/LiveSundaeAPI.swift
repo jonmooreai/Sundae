@@ -169,6 +169,16 @@ actor LiveSundaeAPI: SundaeAPI {
         return dump.model
     }
 
+    func setReaction(photoID: ID, emoji: String?) async throws -> Photo {
+        let photo: DTO.Photo
+        if let emoji {
+            photo = try await client.put("v1/photos/\(photoID)/reaction", body: DTO.ReactionBody(emoji: emoji))
+        } else {
+            photo = try await client.delete("v1/photos/\(photoID)/reaction")
+        }
+        return photo.model
+    }
+
     func comments(dumpID: ID) async throws -> [Comment] {
         let comments: [DTO.Comment] = try await client.get("v1/dumps/\(dumpID)/comments")
         return comments.map(\.model)
@@ -330,6 +340,10 @@ actor LiveSundaeAPI: SundaeAPI {
     func blockedUsers() async throws -> [User] {
         let users: [DTO.User] = try await client.get("v1/me/blocked")
         return users.map(\.model)
+    }
+
+    func exportData() async throws -> DataExport {
+        try DataExport.decode(try await client.getData("v1/me/export"))
     }
 
     func report(_ report: Report) async throws {

@@ -188,6 +188,7 @@ async function route(ctx, method, parts) {
     case 'POST users/:/block': return block(ctx, b);
     case 'DELETE users/:/block': return unblock(ctx, b);
     case 'GET me/blocked': return blockedPeople(ctx);
+    case 'GET me/export': return exportMe(ctx);
     // Your own week, any day; saving it is open on Sunday, and on Monday morning for the week
     // that just ended (saveDump).
     case 'GET me/dumps/:': return myDump(ctx, c);
@@ -200,6 +201,8 @@ async function route(ctx, method, parts) {
     case 'GET feed': return feed(ctx);
     case 'GET dumps/:': return json(await dumpJSON(ctx, await readableDump(ctx, b)));
     case 'PUT dumps/:/like': return likeDump(ctx, b);
+    case 'PUT photos/:/reaction': return reactToPhoto(ctx, b);
+    case 'DELETE photos/:/reaction': return unreactToPhoto(ctx, b);
     case 'GET dumps/:/comments': return listComments(ctx, b);
     case 'POST dumps/:/comments': return addComment(ctx, b);
     case 'PATCH comments/:': return editComment(ctx, b);
@@ -402,7 +405,7 @@ async function removeDevice(ctx, token) {
 // Which switch in Settings each kind of notification answers to.
 const PUSH_SWITCH = {
   like: 'notify_likes_and_comments', comment: 'notify_likes_and_comments', reply: 'notify_likes_and_comments',
-  mention: 'notify_likes_and_comments', comment_like: 'notify_likes_and_comments',
+  mention: 'notify_likes_and_comments', comment_like: 'notify_likes_and_comments', reaction: 'notify_likes_and_comments',
   tag: 'notify_tags', tag_approved: 'notify_tag_approved',
   friend_posted: 'notify_friends_posted', friends_roundup: 'notify_friends_posted',
   follow_request: 'notify_follow_requests', follow: 'notify_follow_requests', follow_accepted: 'notify_follow_requests',
@@ -431,7 +434,8 @@ async function notify(ctx, recipients, kind, alert, data = {}) {
   if (!devices.length) return;
   const thread = kind.startsWith('follow') ? 'follows' : data.dump_id || kind;
   // A like given again after being taken back replaces its earlier banner instead of adding one.
-  const collapse = kind === 'like' || kind === 'comment_like' ? `${kind}:${data.comment_id || data.dump_id}:${ctx.me.id}` : null;
+  const collapse = kind === 'like' || kind === 'comment_like' || kind === 'reaction'
+    ? `${kind}:${data.photo_id || data.comment_id || data.dump_id}:${ctx.me.id}` : null;
   const work = (async () => {
     const gone = await sendPush(ctx.env, devices, { alert, data: { kind, ...data }, thread, collapse }, ctx.now.getTime());
     if (gone.length) await ctx.db.prepare('DELETE FROM devices WHERE token IN (SELECT value FROM json_each(?))').bind(JSON.stringify(gone)).run();
@@ -597,6 +601,7 @@ async function deleteMe(ctx) {
     db.prepare(`DELETE FROM comment_likes WHERE user_id = ?1 OR comment_id IN (SELECT id FROM comments WHERE author_id = ?1 OR dump_id IN ${mine})`).bind(me),
     db.prepare(`DELETE FROM comments WHERE author_id = ?1 OR dump_id IN ${mine}`).bind(me),
     db.prepare(`DELETE FROM likes WHERE user_id = ?1 OR dump_id IN ${mine}`).bind(me),
+    db.prepare(`DELETE FROM photo_reactions WHERE user_id = ?1 OR photo_id IN (SELECT id FROM photos WHERE dump_id IN ${mine})`).bind(me),
     db.prepare(`DELETE FROM photos WHERE dump_id IN ${mine}`).bind(me),
     db.prepare('DELETE FROM dumps WHERE author_id = ?1').bind(me),
     db.prepare('DELETE FROM follows WHERE follower_id = ?1 OR followee_id = ?1').bind(me),
@@ -716,6 +721,52 @@ async function following(ctx) {
   return json(await usersJSON(ctx, results));
 }
 
+/** A copy of everything the caller has shared, for Settings, Export my data: their account and
+ * settings, every week they posted with its photos (addresses good for six hours, for the phone
+ * to fetch at once), captions, tags, reactions, likes and the comments on it, the comments they
+ * wrote on other weeks, and who they follow and who follows them. Nothing anyone blocked either
+ * way wrote. */
+async function exportMe(ctx) {
+  const me = ctx.me;
+  const db = ctx.db;
+  const [{ results: dumps }, { results: comments }, { results: written }, { results: follows }] = await Promise.all([
+    db.prepare('SELECT * FROM dumps WHERE author_id = ? ORDER BY week_start DESC').bind(me.id).all(),
+    db.prepare(`
+      SELECT c.*, u.username FROM comments c JOIN dumps d ON d.id = c.dump_id JOIN users u ON u.id = c.author_id
+      WHERE d.author_id = ?1 AND c.author_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?1)
+        AND c.author_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?1)
+      ORDER BY c.created_at`).bind(me.id).all(),
+    db.prepare(`
+      SELECT c.*, d.week_start, u.username AS week_of FROM comments c JOIN dumps d ON d.id = c.dump_id JOIN users u ON u.id = d.author_id
+      WHERE c.author_id = ?1 AND d.author_id != ?1 ORDER BY c.created_at`).bind(me.id).all(),
+    db.prepare(`
+      SELECT f.follower_id, f.followee_id, u.username FROM follows f
+      JOIN users u ON u.id = CASE WHEN f.follower_id = ?1 THEN f.followee_id ELSE f.follower_id END
+      WHERE (f.follower_id = ?1 OR f.followee_id = ?1) AND f.status = 'accepted' ORDER BY u.username`).bind(me.id).all(),
+  ]);
+  const weeks = await dumpsJSON(ctx, dumps);
+  const commentJSON = (c) => ({ by: c.username, body: c.body, created_at: c.created_at, ...(c.edited_at ? { edited_at: c.edited_at } : {}) });
+  return json({
+    exported_at: ctx.now.toISOString(),
+    account: { ...(await meJSON(ctx, me)), joined_at: me.created_at, settings: settingsOf(me) },
+    weeks: weeks.map((week) => ({
+      week_start: week.week_start, shared_at: week.created_at, caption: week.caption, posted_late: week.posted_late,
+      comments_enabled: week.comments_enabled,
+      photos: week.photos.map((p) => ({
+        order: p.order, url: p.url, width: p.width, height: p.height, caption: p.caption, alt_text: p.alt_text,
+        made_with_ai: p.made_with_ai,
+        tagged: p.tags.filter((t) => t.status === 'approved' && !t.shared).map((t) => t.tagged_user.username),
+        reactions: p.reactions.map((r) => ({ emoji: r.emoji, by: r.user.username })),
+      })),
+      liked_by: week.liked_by.map((u) => u.username),
+      comments: comments.filter((c) => c.dump_id === week.id).map(commentJSON),
+    })),
+    comments_you_wrote: written.map((c) => ({ week_of: c.week_of, week_start: c.week_start, body: c.body, created_at: c.created_at })),
+    following: follows.filter((f) => f.follower_id === me.id).map((f) => f.username),
+    followers: follows.filter((f) => f.followee_id === me.id).map((f) => f.username),
+  });
+}
+
 /** Takes away someone's follow of the caller, or their request. Asking again is a new request
  * while the caller is private. Photos they already saw, and photo addresses already sent, stay
  * with them until those run out. */
@@ -771,6 +822,10 @@ async function block(ctx, userId) {
       OR (user_id = ?1 AND comment_id IN (SELECT id FROM comments WHERE author_id = ?2))`).bind(ctx.me.id, userId),
     db.prepare(`DELETE FROM comments WHERE id IN (${comments})`).bind(ctx.me.id, userId),
     db.prepare(`DELETE FROM likes WHERE ${onEachOthers('user_id')}`).bind(ctx.me.id, userId),
+    db.prepare(`DELETE FROM photo_reactions
+      WHERE (user_id = ?2 AND photo_id IN (SELECT p.id FROM photos p JOIN dumps d ON d.id = p.dump_id WHERE d.author_id = ?1))
+         OR (user_id = ?1 AND photo_id IN (SELECT p.id FROM photos p JOIN dumps d ON d.id = p.dump_id WHERE d.author_id = ?2))`)
+      .bind(ctx.me.id, userId),
   ]);
   return empty();
 }
@@ -901,7 +956,7 @@ function postedLate(dump, author) {
 async function photosJSON(ctx, photos) {
   if (!photos.length) return new Map();
   const ids = JSON.stringify(photos.map((p) => p.id));
-  const [{ results: tags }, { results: shared }, blocked] = await Promise.all([
+  const [{ results: tags }, { results: shared }, { results: reactions }, blocked] = await Promise.all([
     ctx.db.prepare(`
       SELECT * FROM tags WHERE photo_id IN (SELECT value FROM json_each(?)) AND status IN ('pending', 'approved') ORDER BY created_at`)
       .bind(ids).all(),
@@ -910,9 +965,10 @@ async function photosJSON(ctx, photos) {
     ctx.db.prepare(`
       SELECT * FROM tags WHERE duplicate_of IN (SELECT value FROM json_each(?)) AND status = 'approved' ORDER BY responded_at`)
       .bind(ids).all(),
+    ctx.db.prepare('SELECT * FROM photo_reactions WHERE photo_id IN (SELECT value FROM json_each(?)) ORDER BY created_at').bind(ids).all(),
     blockedIds(ctx),
   ]);
-  const people = await usersById(ctx, [...tags.map((t) => t.tagged_user_id), ...shared.map((t) => t.tagger_id)]);
+  const people = await usersById(ctx, [...tags.map((t) => t.tagged_user_id), ...shared.map((t) => t.tagger_id), ...reactions.map((r) => r.user_id)]);
   const out = new Map();
   for (const photo of photos) {
     const photoTags = [];
@@ -931,6 +987,9 @@ async function photosJSON(ctx, photos) {
       width: pixels(photo.width) || 1, height: pixels(photo.height) || 1, alt_text: photo.alt_text || null,
       caption: photo.caption || null, tags: photoTags, has_fingerprint: Boolean(photo.fingerprint),
       made_with_ai: Boolean(photo.made_with_ai),
+      reactions: await Promise.all(reactions
+        .filter((r) => r.photo_id === photo.id && !blocked.has(r.user_id) && people.has(r.user_id))
+        .map(async (r) => ({ emoji: r.emoji, user: await userJSON(ctx, people.get(r.user_id)) }))),
     });
   }
   return out;
@@ -1110,6 +1169,8 @@ async function saveDump(ctx, week) {
         writes.push(db.prepare('INSERT OR IGNORE INTO tags (id, photo_id, tagger_id, tagged_user_id, status, responded_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .bind(tag.id, tag.photo_id, tag.tagger_id, tag.tagged_user_id, tag.status, tag.responded_at, tag.created_at));
       }
+      // Reactions to the moment stay with it too.
+      writes.push(db.prepare('UPDATE OR IGNORE photo_reactions SET photo_id = ? WHERE photo_id = ?').bind(row.id, replaced.id));
     }
     writes.push(...tagWrites(ctx, row.id, current, photo.tagged_user_ids, allowed));
   }
@@ -1128,6 +1189,9 @@ async function saveDump(ctx, week) {
     db.prepare(`DELETE FROM photos WHERE dump_id = ${weekDump} AND id NOT IN (SELECT value FROM json_each(?))`).bind(me.id, week, keptIds),
     ...writes,
     db.prepare('UPDATE dumps SET caption = ?, comments_enabled = ?, updated_at = ? WHERE author_id = ? AND week_start = ?').bind(caption, commentsEnabled, nowIso, me.id, week),
+    // After the writes, which move an edited photo's reactions onto its new copy.
+    db.prepare('DELETE FROM photo_reactions WHERE photo_id NOT IN (SELECT id FROM photos) AND photo_id IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(existing.filter((p) => !p.isNew).map((p) => p.id))),
   ]);
   await storage(ctx.env).deleteMany(removed.map((p) => p.object_key));
   await markDuplicates(ctx, week);
@@ -1319,6 +1383,7 @@ async function deleteDump(ctx, id) {
   const { results: photos } = await db.prepare('SELECT object_key FROM photos WHERE dump_id = ?').bind(id).all();
   await db.batch([
     db.prepare('DELETE FROM tags WHERE photo_id IN (SELECT id FROM photos WHERE dump_id = ?)').bind(id),
+    db.prepare('DELETE FROM photo_reactions WHERE photo_id IN (SELECT id FROM photos WHERE dump_id = ?)').bind(id),
     db.prepare('DELETE FROM photos WHERE dump_id = ?').bind(id),
     db.prepare('DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE dump_id = ?)').bind(id),
     db.prepare('DELETE FROM comments WHERE dump_id = ?').bind(id),
@@ -1442,6 +1507,40 @@ async function deleteComment(ctx, id) {
   return empty();
 }
 
+/** The reactions a photo can have: a small set, so each reads at a glance. */
+export const REACTIONS = ['❤️', '😂', '😮', '🥹', '🔥', '👏'];
+
+/** The photo, if the caller may see its week, with that week. */
+async function readablePhoto(ctx, id) {
+  const photo = await ctx.db.prepare('SELECT * FROM photos WHERE id = ?').bind(id).first();
+  if (!photo) fail(404, 'not_found');
+  const dump = await readableDump(ctx, photo.dump_id);
+  return { photo, dump };
+}
+
+/** One reaction a person a photo: a new one replaces the old. Only the first tells the poster. */
+async function reactToPhoto(ctx, id) {
+  const { photo, dump } = await readablePhoto(ctx, id);
+  const input = await body(ctx.request);
+  const emoji = REACTIONS.includes(input.emoji) ? input.emoji : null;
+  if (!emoji) fail(400, 'bad_request', 'That reaction is not one of the six.');
+  const before = await ctx.db.prepare('SELECT emoji FROM photo_reactions WHERE photo_id = ? AND user_id = ?').bind(photo.id, ctx.me.id).first();
+  await ctx.db.prepare(`INSERT INTO photo_reactions (photo_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (photo_id, user_id) DO UPDATE SET emoji = excluded.emoji`).bind(photo.id, ctx.me.id, emoji, ctx.now.toISOString()).run();
+  // Changing your mind from one reaction to another says nothing more.
+  if (!before) {
+    await notifyIds(ctx, dump.author_id, 'reaction', { title: `${whoName(ctx.me)} reacted ${emoji} to your photo` },
+      { dump_id: dump.id, photo_id: photo.id });
+  }
+  return json((await photosJSON(ctx, [photo])).get(photo.id));
+}
+
+async function unreactToPhoto(ctx, id) {
+  const { photo } = await readablePhoto(ctx, id);
+  await ctx.db.prepare('DELETE FROM photo_reactions WHERE photo_id = ? AND user_id = ?').bind(photo.id, ctx.me.id).run();
+  return json((await photosJSON(ctx, [photo])).get(photo.id));
+}
+
 async function likeComment(ctx, id, liked) {
   const { row } = await commentFor(ctx, id);
   if (liked) {
@@ -1536,6 +1635,10 @@ async function activity(ctx) {
         FROM comment_likes cl JOIN comments c ON c.id = cl.comment_id
         WHERE c.author_id = ?1 AND cl.user_id != ?1
       UNION ALL
+      SELECT 'reaction', r.user_id, p.dump_id, NULL, r.photo_id, r.emoji, r.created_at
+        FROM photo_reactions r JOIN photos p ON p.id = r.photo_id JOIN dumps d ON d.id = p.dump_id
+        WHERE d.author_id = ?1 AND r.user_id != ?1
+      UNION ALL
       SELECT 'tag', t.tagger_id, p.dump_id, NULL, t.photo_id, t.status, t.created_at
         FROM tags t JOIN photos p ON p.id = t.photo_id WHERE t.tagged_user_id = ?1 AND t.tagger_id != ?1 AND t.status != 'pending'
       UNION ALL
@@ -1594,8 +1697,9 @@ async function activity(ctx) {
     const photo = dumpPhotos.find((p) => p.id === row.photo_id) || dumpPhotos[0];
     const status = mine.find((f) => f.followee_id === row.actor_id)?.status;
     out.push({
-      id: [row.kind, row.actor_id, row.dump_id, row.comment_id].filter(Boolean).join(':'),
+      id: [row.kind, row.actor_id, row.dump_id, row.comment_id, row.kind === 'reaction' ? row.photo_id : null].filter(Boolean).join(':'),
       kind: row.kind, actor: await userJSON(ctx, actor), at: row.at,
+      ...(row.kind === 'reaction' ? { emoji: row.status } : {}),
       dump_id: dump?.id ?? null, week_start: dump?.week_start ?? null,
       photo_url: photo ? await mediaUrl(ctx, photo.object_key) : null,
       comment_id: row.comment_id || null, comment_body: body == null ? null : body.slice(0, 160),

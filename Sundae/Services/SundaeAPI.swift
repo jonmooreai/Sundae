@@ -30,6 +30,9 @@ protocol SundaeAPI: Sendable {
     func saveDump(_ draft: DumpDraft, weekStart: Date) async throws -> Dump
     func deleteDump(id: ID) async throws
     func setLike(dumpID: ID, liked: Bool) async throws -> Dump
+    /// Your reaction to one photo, one of `PhotoReaction.choices`; nil takes it back. The photo
+    /// comes back with everyone's.
+    func setReaction(photoID: ID, emoji: String?) async throws -> Photo
     func comments(dumpID: ID) async throws -> [Comment]
     /// `parentID` makes it a reply to that comment.
     func addComment(dumpID: ID, body: String, replyingTo parentID: ID?) async throws -> Comment
@@ -84,6 +87,8 @@ protocol SundaeAPI: Sendable {
     func unblock(userID: ID) async throws
     /// Everyone you have blocked, so any of them can be unblocked.
     func blockedUsers() async throws -> [User]
+    /// A copy of everything you have shared, for Settings, Export my data. Any day.
+    func exportData() async throws -> DataExport
     func report(_ report: Report) async throws
     /// This phone's push token, for tags, comments, likes and follows. `environment` is
     /// "sandbox" for a build Xcode installed and "production" otherwise (PushEnvironment).

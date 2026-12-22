@@ -37,6 +37,7 @@ enum Ph: String, CaseIterable, Sendable {
     case plus
     case plusSquare = "plus-square"
     case shuffle
+    case smiley
     case sun
     case tag
     case textAa = "text-aa"
@@ -101,6 +102,7 @@ enum Glyph {
     static var contrast: Ph { .circleHalf }
     static var saturation: Ph { .drop }
     static var warmth: Ph { .thermometer }
+    static var react: Ph { .smiley }
 }
 
 enum IconWeight {

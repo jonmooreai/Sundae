@@ -66,6 +66,10 @@ final class AppModel {
     /// Signed in, with onboarding's last steps (ideas near you, reminders, friends) still to go.
     /// RootView keeps onboarding up until they are done.
     private(set) var isFinishingOnboarding = false
+    /// The admin walking through onboarding again, to see it as someone new would. Signing in
+    /// and choosing a name are only shown; a follow on the last step is real. Never saved, so
+    /// closing the app ends it.
+    private(set) var isPreviewingOnboarding = false
     /// On the heart tab: requests waiting on you, and activity you have not looked at yet.
     var notificationBadge: Int { notifications.badge }
     /// The account's settings as the server last sent or accepted them. Nil until it has
@@ -440,7 +444,15 @@ final class AppModel {
 
     func finishOnboarding() {
         isFinishingOnboarding = false
+        isPreviewingOnboarding = false
         UserDefaults.standard.removeObject(forKey: Keys.finishingOnboarding)
+    }
+
+    /// Onboarding from the start, for the admin (or the demo), over an account that already exists.
+    func previewOnboarding() {
+        guard canChangeDay, isSignedIn else { return }
+        isPreviewingOnboarding = true
+        isFinishingOnboarding = true
     }
 
     private func adopt(_ session: Session, keepOnboarding: Bool) async {

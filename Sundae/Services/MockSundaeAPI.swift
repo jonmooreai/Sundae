@@ -57,6 +57,7 @@ actor MockSundaeAPI: SundaeAPI {
                     if tag.taggedUser.id == user.id { tag.taggedUser = user }
                     return tag
                 }
+                photo.reactions = photo.reactions.map { $0.user.id == user.id ? PhotoReaction(emoji: $0.emoji, user: user) : $0 }
                 return photo
             }
             dumps[id] = dump
@@ -271,6 +272,21 @@ actor MockSundaeAPI: SundaeAPI {
                         commentCount: existing?.commentCount ?? 0, postedLate: existing?.postedLate ?? late)
         dumps[dumpID] = dump
         return dump
+    }
+
+    func setReaction(photoID: ID, emoji: String?) async throws -> Photo {
+        let me = try requireSignedIn()
+        try requireSunday()
+        if let emoji, !PhotoReaction.choices.contains(emoji) { throw SundaeError.notFound }
+        for (dumpID, var dump) in dumps {
+            guard let p = dump.photos.firstIndex(where: { $0.id == photoID }) else { continue }
+            guard canRead(dump, as: me.id) else { throw SundaeError.notFound }
+            dump.photos[p].reactions.removeAll { $0.user.id == me.id }
+            if let emoji { dump.photos[p].reactions.append(PhotoReaction(emoji: emoji, user: me)) }
+            dumps[dumpID] = dump
+            return dump.photos[p]
+        }
+        throw SundaeError.notFound
     }
 
     func deleteDump(id: ID) async throws {
@@ -707,6 +723,9 @@ actor MockSundaeAPI: SundaeAPI {
                 dump.photos[p].tags.removeAll {
                     ($0.taggedUser.id == me.id && authorID == userID) || ($0.taggedUser.id == userID && authorID == me.id)
                 }
+                dump.photos[p].reactions.removeAll {
+                    ($0.user.id == me.id && authorID == userID) || ($0.user.id == userID && authorID == me.id)
+                }
             }
             dumps[dumpID] = dump
         }
@@ -720,6 +739,54 @@ actor MockSundaeAPI: SundaeAPI {
     func blockedUsers() async throws -> [User] {
         _ = try requireSignedIn()
         return blocked.compactMap { users[$0] }.sorted { $0.username < $1.username }
+    }
+
+    /// The same shape the server sends, from the demo's own weeks.
+    func exportData() async throws -> DataExport {
+        func nullable(_ value: String?) -> Any { value.map { $0 as Any } ?? NSNull() }
+        let me = try requireSignedIn()
+        var bytes: [URL: Data] = [:]
+        let iso = Date.ISO8601FormatStyle()
+        let weeks: [[String: Any]] = dumps.values.filter { $0.author.id == me.id }
+            .sorted { $0.weekStart > $1.weekStart }
+            .map { dump in
+                let photos: [[String: Any]] = dump.photos.map { photo in
+                    var url: String?
+                    switch photo.source {
+                    case .remote(let remote): url = remote.absoluteString
+                    case .data(let data):
+                        let local = URL(string: "mock://photo/\(photo.id)")!
+                        bytes[local] = data
+                        url = local.absoluteString
+                    case .placeholder: url = nil
+                    }
+                    let entry: [String: Any] = [
+                        "order": photo.order, "url": nullable(url), "width": photo.width, "height": photo.height,
+                        "caption": nullable(photo.caption), "alt_text": nullable(photo.altText),
+                        "tagged": photo.visibleTags.filter { !$0.isShared }.map(\.taggedUser.username),
+                        "reactions": photo.reactions.map { ["emoji": $0.emoji, "by": $0.user.username] },
+                    ]
+                    return entry
+                }
+                let said: [[String: String]] = (comments[dump.id] ?? []).map {
+                    ["by": $0.author.username, "body": $0.body, "created_at": iso.format($0.createdAt)]
+                }
+                let week: [String: Any] = [
+                    "week_start": DTO.weekString(dump.weekStart), "shared_at": iso.format(dump.createdAt),
+                    "caption": nullable(dump.caption.isEmpty ? nil : dump.caption), "photos": photos,
+                    "liked_by": dump.likedBy.map(\.username), "comments": said,
+                ]
+                return week
+            }
+        let record: [String: Any] = [
+            "exported_at": iso.format(clock.now()),
+            "account": ["id": me.id, "username": me.username, "name": me.name, "bio": me.bio],
+            "weeks": weeks,
+            "following": follows.filter { $0.followerID == me.id && $0.status == .accepted }.compactMap { users[$0.followeeID]?.username }.sorted(),
+            "followers": follows.filter { $0.followeeID == me.id && $0.status == .accepted }.compactMap { users[$0.followerID]?.username }.sorted(),
+        ]
+        let json = try JSONSerialization.data(withJSONObject: record)
+        return try DataExport.decode(json, bytes: bytes)
     }
 
     func report(_ report: Report) async throws {
@@ -822,8 +889,13 @@ actor MockSundaeAPI: SundaeAPI {
                         tags.append(Tag(id: "t_\(photoID)_\(other.username)", photoID: photoID, taggerID: friend.id, taggedUser: other,
                                         status: .approved, respondedAt: sunday.addingTimeInterval(3600 * 6)))
                     }
+                    // A few reactions on some photos, so the corner pill shows in the demo.
+                    let reactors = n % 2 == 0 ? Array(friends.filter { $0.id != friend.id }.prefix((w + i + n) % 4)) : []
+                    let reactions = reactors.enumerated().map { k, user in
+                        PhotoReaction(emoji: PhotoReaction.choices[(i + n + k * 2) % PhotoReaction.choices.count], user: user)
+                    }
                     photos.append(Photo(id: photoID, dumpID: dumpID, order: n, source: photo(seedCounter, size),
-                                        width: size.0, height: size.1, altText: nil, tags: tags))
+                                        width: size.0, height: size.1, altText: nil, tags: tags, reactions: reactions))
                 }
                 let likers = friends.filter { $0.id != friend.id }.prefix((w + i) % 4 + (w == 0 ? 0 : 1)).map { $0 }
                 let createdAt = sunday.addingTimeInterval(3600 * 8 + Double(i) * 1500)

@@ -1109,3 +1109,112 @@ test('a block can be taken back, from a list of everyone blocked', async () => {
   // Unblocking someone never blocked, or twice, is fine.
   assert.equal((await s.call('DELETE', `v1/users/${maya.user.id}/block`, { token: jon.token })).status, 204);
 });
+
+test('a reaction on one photo: one a person, changed or taken back, gone with the photo, and never from someone blocked', async () => {
+  const s = await server();
+  const { jon, maya } = await friends(s);
+  const up1 = await uploadPhoto(s, jon);
+  const up2 = await uploadPhoto(s, jon);
+  const week = (await s.call('PUT', 'v1/me/dumps/2026-10-19', { token: jon.token, json: { caption: '', photos: [{ upload_id: up1 }, { upload_id: up2 }] } })).body;
+  const [first, second] = week.photos;
+  assert.deepEqual(first.reactions, []);
+
+  const reacted = await s.call('PUT', `v1/photos/${first.id}/reaction`, { token: maya.token, json: { emoji: '🥹' } });
+  assert.equal(reacted.status, 200, JSON.stringify(reacted.body));
+  assert.deepEqual(reacted.body.reactions.map((r) => [r.emoji, r.user.username]), [['🥹', 'maya']]);
+  // Changing it keeps one; it lands on that photo only.
+  const changed = await s.call('PUT', `v1/photos/${first.id}/reaction`, { token: maya.token, json: { emoji: '🔥' } });
+  assert.deepEqual(changed.body.reactions.map((r) => r.emoji), ['🔥']);
+  const feed = (await s.call('GET', 'v1/feed', { token: jon.token })).body;
+  const seen = feed.find((d) => d.id === week.id);
+  assert.deepEqual(seen.photos.find((p) => p.id === first.id).reactions.map((r) => r.emoji), ['🔥']);
+  assert.deepEqual(seen.photos.find((p) => p.id === second.id).reactions, []);
+  // Only the six.
+  assert.equal((await s.call('PUT', `v1/photos/${first.id}/reaction`, { token: maya.token, json: { emoji: '🍕' } })).status, 400);
+  // Jon hears about it in his activity, with the photo.
+  const activity = (await s.call('GET', 'v1/me/activity', { token: jon.token })).body;
+  const line = activity.find((a) => a.kind === 'reaction');
+  assert.equal(line.emoji, '🔥');
+  assert.equal(line.actor.username, 'maya');
+  assert.equal(line.dump_id, week.id);
+  // Taken back.
+  const gone = await s.call('DELETE', `v1/photos/${first.id}/reaction`, { token: maya.token });
+  assert.deepEqual(gone.body.reactions, []);
+
+  // A stranger can't react to a private week.
+  const theo = await s.signUp('apple-theo', 'theo', 'Theo');
+  assert.equal((await s.call('PUT', `v1/photos/${first.id}/reaction`, { token: theo.token, json: { emoji: '❤️' } })).status, 404);
+
+  // A photo taken out of the week takes its reactions with it.
+  await s.call('PUT', `v1/photos/${second.id}/reaction`, { token: maya.token, json: { emoji: '😂' } });
+  await s.call('PUT', 'v1/me/dumps/2026-10-19', { token: jon.token, json: { caption: '', photos: [{ id: first.id }] } });
+  assert.equal(s.env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM photo_reactions').get().n, 0);
+
+  // A block takes away each one's reactions on the other's photos.
+  await s.call('PUT', `v1/photos/${first.id}/reaction`, { token: maya.token, json: { emoji: '👏' } });
+  assert.equal((await s.call('POST', `v1/users/${maya.user.id}/block`, { token: jon.token })).status, 204);
+  assert.equal(s.env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM photo_reactions').get().n, 0);
+});
+
+test('an edited photo keeps the reactions it had', async () => {
+  const s = await server();
+  const { jon, maya } = await friends(s);
+  const week = (await s.call('PUT', 'v1/me/dumps/2026-10-19', { token: jon.token, json: { caption: '', photos: [{ upload_id: await uploadPhoto(s, jon) }] } })).body;
+  const photo = week.photos[0];
+  await s.call('PUT', `v1/photos/${photo.id}/reaction`, { token: maya.token, json: { emoji: '❤️' } });
+  const edited = await s.call('PUT', 'v1/me/dumps/2026-10-19', { token: jon.token, json: { caption: '', photos: [{ upload_id: await uploadPhoto(s, jon), replaces: photo.id }] } });
+  assert.equal(edited.status, 200);
+  assert.notEqual(edited.body.photos[0].id, photo.id);
+  assert.deepEqual(edited.body.photos[0].reactions.map((r) => r.emoji), ['❤️']);
+});
+
+test('an export has every week with its photos, captions and comments, and nothing from anyone blocked', async () => {
+  const s = await server();
+  const { jon, maya } = await friends(s);
+  const theo = await s.signUp('apple-theo', 'theo', 'Theo');
+  await mutual(s, jon, theo);
+  const up = await uploadPhoto(s, jon);
+  const week = (await s.call('PUT', 'v1/me/dumps/2026-10-19', {
+    token: jon.token,
+    json: { caption: 'Market and a long walk', photos: [{ upload_id: up, caption: 'Peaches', tagged_user_ids: [maya.user.id] }] },
+  })).body;
+  await s.call('PUT', `v1/photos/${week.photos[0].id}/reaction`, { token: maya.token, json: { emoji: '🥹' } });
+  await s.call('PUT', `v1/dumps/${week.id}/like`, { token: theo.token });
+  await s.call('POST', `v1/dumps/${week.id}/comments`, { token: maya.token, json: { body: 'Those peaches' } });
+  await s.call('POST', `v1/dumps/${week.id}/comments`, { token: theo.token, json: { body: 'Save me one' } });
+  const mayas = await postWeek(s, maya);
+  await s.call('POST', `v1/dumps/${mayas.id}/comments`, { token: jon.token, json: { body: 'Lovely week' } });
+  // Theo blocks Jon: what Theo wrote leaves Jon's export.
+  await s.call('POST', `v1/users/${jon.user.id}/block`, { token: theo.token });
+
+  const res = await s.call('GET', 'v1/me/export', { token: jon.token });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const out = res.body;
+  assert.equal(out.account.username, 'jon');
+  assert.equal(out.account.settings.notify_tags, true);
+  assert.ok(out.account.joined_at);
+  assert.equal(out.weeks.length, 1);
+  const [only] = out.weeks;
+  assert.equal(only.week_start, '2026-10-19');
+  assert.equal(only.caption, 'Market and a long walk');
+  assert.equal(only.photos[0].caption, 'Peaches');
+  assert.ok(only.photos[0].url.includes('/v1/media/'), 'each photo comes with an address to fetch it');
+  assert.deepEqual(only.photos[0].reactions, [{ emoji: '🥹', by: 'maya' }]);
+  assert.deepEqual(only.comments.map((c) => [c.by, c.body]), [['maya', 'Those peaches']]);
+  assert.deepEqual(only.liked_by, []);
+  assert.deepEqual(out.comments_you_wrote.map((c) => [c.week_of, c.body]), [['maya', 'Lovely week']]);
+  assert.deepEqual(out.following, ['maya']);
+  assert.deepEqual(out.followers, ['maya']);
+  assert.equal(JSON.stringify(out).includes('theo'), false, 'nothing of someone blocked either way');
+
+  // The photo's address opens the photo.
+  const photo = await s.call('GET', only.photos[0].url.replace(/^https?:\/\/[^/]+\//, ''), { raw: true });
+  assert.equal(photo.status, 200);
+  assert.equal(photo.headers.get('content-type'), 'image/jpeg');
+
+  // Any day of the week, not only Sunday; and only your own.
+  s.setNow(WEDNESDAY);
+  await refresh(s, jon);
+  assert.equal((await s.call('GET', 'v1/me/export', { token: jon.token })).status, 200);
+  assert.equal((await s.call('GET', 'v1/me/export')).status, 401);
+});

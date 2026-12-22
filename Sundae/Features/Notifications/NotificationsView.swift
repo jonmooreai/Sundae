@@ -350,6 +350,7 @@ struct ActivityRow: View {
         case .followRequest: return "asked to follow you, and you said yes."
         case .followAccepted: return "said yes. You're following them now."
         case .tagApproved: return "said yes to your tag. It's on their week now."
+        case .reaction: return "reacted \(item.emoji ?? "") to your photo."
         }
     }
 }

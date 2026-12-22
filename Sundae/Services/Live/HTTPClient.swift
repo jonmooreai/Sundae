@@ -90,9 +90,23 @@ actor HTTPClient {
         try await send("DELETE", path, body: Optional<Empty>.none, authenticated: true)
     }
 
+    /// The body as it came, unparsed: for a record kept as the server wrote it (Export my data).
+    func getData(_ path: String) async throws -> Data {
+        try await exchange("GET", path, query: [], body: Optional<Empty>.none, authenticated: true)
+    }
+
     private func send<Body: Encodable, Response: Decodable>(
         _ method: String, _ path: String, query: [URLQueryItem] = [], body: Body?, authenticated: Bool
     ) async throws -> Response {
+        let data = try await exchange(method, path, query: query, body: body, authenticated: authenticated)
+        if data.isEmpty, let empty = Empty() as? Response { return empty }
+        return try decoder.decode(Response.self, from: data)
+    }
+
+    /// Sends one request, signing in again once on a 401, and gives back the body of a success.
+    private func exchange<Body: Encodable>(
+        _ method: String, _ path: String, query: [URLQueryItem], body: Body?, authenticated: Bool
+    ) async throws -> Data {
         var request = try makeRequest(method, path, query: query, body: body)
         if authenticated {
             let token = try await validAccessToken()
@@ -108,8 +122,7 @@ actor HTTPClient {
         guard (200..<300).contains(response.statusCode) else {
             throw mapError(status: response.statusCode, data: data)
         }
-        if data.isEmpty, let empty = Empty() as? Response { return empty }
-        return try decoder.decode(Response.self, from: data)
+        return data
     }
 
     private func makeRequest<Body: Encodable>(_ method: String, _ path: String, query: [URLQueryItem], body: Body?) throws -> URLRequest {

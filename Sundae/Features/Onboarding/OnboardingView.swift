@@ -71,6 +71,12 @@ struct OnboardingView: View {
         .filmGrain()
         .sheet(isPresented: $showPrivacy) { PrivacySheet() }
         .task {
+            // The admin's walk-through: every step from the start, with their own name filled in.
+            if isPreview {
+                name = model.currentUser?.name ?? ""
+                username = model.currentUser?.username ?? ""
+                return
+            }
             // Opened again partway through, with the account already made: carry on from there.
             guard model.isSignedIn, step == .welcome else { return }
             showsIntro = false
@@ -136,7 +142,11 @@ struct OnboardingView: View {
             .animation(.snappy(duration: 0.3), value: step)
             .accessibilityLabel("Step \((route.firstIndex(of: step) ?? 0) + 1) of \(route.count)")
             Spacer()
-            Color.clear.frame(width: 40, height: 40)
+            if isPreview {
+                IconButton(glyph: Glyph.close, label: "Close the walk-through", size: 22) { model.finishOnboarding() }
+            } else {
+                Color.clear.frame(width: 40, height: 40)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -146,9 +156,12 @@ struct OnboardingView: View {
     private var previousStep: Step? {
         guard let index = route.firstIndex(of: step), index > 0 else { return nil }
         let previous = route[index - 1]
-        if model.isSignedIn, previous.rawValue <= Step.profile.rawValue { return nil }
+        if model.isSignedIn, !isPreview, previous.rawValue <= Step.profile.rawValue { return nil }
         return previous
     }
+
+    /// The admin's walk-through, from Settings.
+    private var isPreview: Bool { model.isPreviewingOnboarding }
 
     /// On to the next step, or into the app after the last one.
     private func next() {
@@ -227,15 +240,20 @@ struct OnboardingView: View {
             .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
             .frame(height: 50)
             .clipShape(Capsule())
-            .disabled(isWorking)
+            .disabled(isWorking || isPreview)
             .opacity(isWorking ? 0.5 : 1)
+
+            if isPreview {
+                previewNote("You're signed in already, so this one is just for looking.")
+                PrimaryButton(title: "Continue") { next() }
+            }
 
             if isWorking {
                 ProgressView()
                     .frame(maxWidth: .infinity)
             }
 
-            if model.isUsingMock {
+            if model.isUsingMock, !isPreview {
                 VStack(spacing: 6) {
                     Button("Continue in demo mode") {
                         Task { await continueSignIn(.demo) }
@@ -249,7 +267,7 @@ struct OnboardingView: View {
 
             // Phone sign-in is demo only: the server signs people in with Apple, so there is no
             // SMS to pay for (docs/SERVER.md).
-            if model.isUsingMock {
+            if model.isUsingMock, !isPreview {
                 if showPhone {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Phone number")
@@ -350,15 +368,28 @@ struct OnboardingView: View {
                  : "Sundae is for people 16 and up.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            if isPreview {
+                previewNote("Nothing here is saved: your name, username and photo stay as they are.")
+            }
             PrimaryButton(title: "Continue", isLoading: isWorking,
                           isEnabled: isOldEnough && chosenUsername.count >= 2) {
-                Task { await createAccount() }
+                if isPreview { next() } else { Task { await createAccount() } }
             }
 
             if let error {
                 Text(error).font(.footnote).foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// A quiet line in the admin's walk-through about what a step would do for someone new.
+    private func previewNote(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous))
     }
 
     private var chosenUsername: String {

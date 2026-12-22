@@ -347,3 +347,27 @@ test('a roundup names two, three, or two and the rest', () => {
   assert.equal(roundupTitle(people.slice(0, 3)), 'Maya, Theo and Sam shared their weeks');
   assert.equal(roundupTitle(people), 'Maya, Theo and 3 others shared their weeks');
 });
+
+test('a reaction tells the poster once; changing it says nothing more', async () => {
+  const { s, sent } = await pushServer();
+  const { jon, maya } = await friends(s);
+  await register(s, jon, PHONE('a'));
+  const week = await postWeek(s, jon);
+  const photo = week.photos[0];
+  sent.length = 0;
+  await s.call('PUT', `v1/photos/${photo.id}/reaction`, { token: maya.token, json: { emoji: '🥹' } });
+  assert.deepEqual(titles(sent), ['Maya reacted 🥹 to your photo']);
+  assert.equal(sent[0].body.kind, 'reaction');
+  assert.equal(sent[0].body.photo_id, photo.id);
+  assert.equal(sent[0].headers['apns-collapse-id'], `reaction:${photo.id}:${maya.user.id}`);
+  await s.call('PUT', `v1/photos/${photo.id}/reaction`, { token: maya.token, json: { emoji: '🔥' } });
+  assert.equal(sent.length, 1);
+  // Jon reacting to his own photo tells nobody.
+  await s.call('PUT', `v1/photos/${photo.id}/reaction`, { token: jon.token, json: { emoji: '❤️' } });
+  assert.equal(sent.length, 1);
+  // The likes and comments switch covers it.
+  await s.call('DELETE', `v1/photos/${photo.id}/reaction`, { token: maya.token });
+  await s.call('PUT', 'v1/me/settings', { token: jon.token, json: { notify_likes_and_comments: false } });
+  await s.call('PUT', `v1/photos/${photo.id}/reaction`, { token: maya.token, json: { emoji: '👏' } });
+  assert.equal(sent.length, 1);
+});

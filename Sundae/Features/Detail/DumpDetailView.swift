@@ -166,7 +166,7 @@ struct DumpDetailView: View {
 
         PhotoCarousel(photos: dump.photos, index: $page, cornerRadius: PhotoCarousel.radius(sizeClass, sideBars: sideBars), onDoubleTap: {
             if !dump.likedByMe { Task { await toggleLike() } }
-        }, tagsLinkToProfiles: true)
+        }, tagsLinkToProfiles: true, me: model.currentUser?.id, onReact: reactHandler)
             .focusable()
             .onKeyPress(.leftArrow) { page = max(0, page - 1); return .handled }
             .onKeyPress(.rightArrow) { page = min(dump.photos.count - 1, page + 1); return .handled }
@@ -264,6 +264,25 @@ struct DumpDetailView: View {
             dump = loaded
             comments = try await model.api.comments(dumpID: dumpID)
         } catch {
+            if !error.isCancellation { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private var reactHandler: ((Photo, String?) -> Void)? {
+        guard model.isSunday else { return nil }
+        return { photo, emoji in Task { await react(photo, emoji) } }
+    }
+
+    /// Shown at once, put back if the server disagrees; the feed's copy follows.
+    private func react(_ photo: Photo, _ emoji: String?) async {
+        guard let current = dump, let me = model.currentUser else { return }
+        dump = current.reacting(photoID: photo.id, emoji: emoji, as: me)
+        do {
+            let updated = try await model.api.setReaction(photoID: photo.id, emoji: emoji)
+            dump = dump?.replacing(updated)
+            model.feed.replacePhoto(updated)
+        } catch {
+            dump = current
             if !error.isCancellation { errorMessage = error.localizedDescription }
         }
     }
