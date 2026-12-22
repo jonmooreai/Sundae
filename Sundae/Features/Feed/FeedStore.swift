@@ -110,6 +110,26 @@ final class FeedStore {
         }
     }
 
+    /// Your reaction to one photo, shown at once and put back if the server disagrees.
+    func react(photoID: ID, in dumpID: ID, emoji: String?, me: User?) async {
+        guard let me, let before = dumps.first(where: { $0.id == dumpID }) else { return }
+        replace(before.reacting(photoID: photoID, emoji: emoji, as: me))
+        do {
+            let photo = try await api.setReaction(photoID: photoID, emoji: emoji)
+            replacePhoto(photo)
+        } catch {
+            replace(before)
+            if !error.isCancellation { errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// Every copy of a photo already on screen takes the server's.
+    func replacePhoto(_ photo: Photo) {
+        for index in dumps.indices where dumps[index].photos.contains(where: { $0.id == photo.id }) {
+            dumps[index] = dumps[index].replacing(photo)
+        }
+    }
+
     func replace(_ dump: Dump) {
         if let index = dumps.firstIndex(where: { $0.id == dump.id }) {
             dumps[index] = dump

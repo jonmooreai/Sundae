@@ -16,11 +16,19 @@ struct PhotoCarousel: View {
     /// `tagsLinkToProfiles` pushes the profile instead.
     var onTapTag: ((User) -> Void)? = nil
     var tagsLinkToProfiles = false
+    /// Who is looking, so their own reaction shows as theirs.
+    var me: ID? = nil
+    /// Called with a photo and the reaction chosen for it, nil to take it back. Without it the
+    /// reactions only show.
+    var onReact: ((Photo, String?) -> Void)? = nil
 
     @State private var showTags = false
     /// Captions float over the photos until a tap puts them away; another tap brings them back.
     @State private var captionsHidden = false
     @State private var burst = 0
+    /// The photo whose six reactions are open, if any.
+    @State private var reactingTo: ID?
+    @State private var reactors: Photo?
     @State private var screenFrame = ScreenFrame()
     /// Where an iPhone Duo's crease crosses the photos when the phone is part open, in the
     /// carousel's own space. The photo stays put (Apple asks for small adjustments, not
@@ -48,8 +56,12 @@ struct PhotoCarousel: View {
         sizeClass == .regular || sideBars ? 14 : 0
     }
 
-    /// A little above the page dots, or near the foot when there is only one photo and no dots.
-    private var captionLift: CGFloat { photos.count > 1 ? 36 : 14 }
+    /// A little above the page dots, or near the foot when there is only one photo and no dots;
+    /// clear of the tag and reaction buttons in the corners when a photo has them.
+    private func captionLift(_ photo: Photo) -> CGFloat {
+        let corners = !photo.visibleTags.isEmpty || onReact != nil || !photo.reactions.isEmpty
+        return max(photos.count > 1 ? 36 : 14, corners ? 44 : 0)
+    }
 
     private struct Creased: Equatable {
         var size: CGSize
@@ -91,6 +103,11 @@ struct PhotoCarousel: View {
             }
         }
         .transaction { t in if reduceMotion { t.animation = nil } }
+        .onChange(of: index) { _, _ in reactingTo = nil }
+        .sheet(item: $reactors) { photo in
+            // The newest copy, so a reaction given a moment ago is in the list.
+            ReactionsSheet(photo: photos.first { $0.id == photo.id } ?? photo)
+        }
     }
 
     /// One page: the photo with its gestures and what VoiceOver hears.
@@ -109,6 +126,16 @@ struct PhotoCarousel: View {
             .accessibilityIdentifier(onTap == nil ? "" : "post-photo")
             .accessibilityAction { if let onTap { onTap(offset) } else { toggleTags() } }
             .accessibilityAction(named: "Show tagged friends") { toggleTags() }
+            .accessibilityActions {
+                if onReact != nil {
+                    ForEach(PhotoReaction.choices, id: \.self) { emoji in
+                        Button(photo.reaction(of: me) == emoji ? "Take back \(emoji)" : "React \(emoji)") { choose(emoji, on: photo) }
+                    }
+                }
+                if !photo.reactions.isEmpty {
+                    Button("See who reacted") { reactors = photo }
+                }
+            }
     }
 
     /// The photo, its caption and its tags.
@@ -138,15 +165,45 @@ struct PhotoCarousel: View {
                 FloatingCaption(text: caption)
                     .frame(maxWidth: captionMaxWidth)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, captionLift)
+                    .padding(.bottom, captionLift(photo))
                     .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .offset(y: 18)))
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            ReactionCorner(photo: photo, me: me, isOpen: reactingTo == photo.id, canReact: onReact != nil,
+                           toggle: { toggleReactions(photo) },
+                           choose: { emoji in choose(emoji, on: photo) },
+                           showPeople: {
+                               reactingTo = nil
+                               reactors = photo
+                           })
+                .padding(10)
+        }
+    }
+
+    private func toggleReactions(_ photo: Photo) {
+        Haptics.light()
+        withAnimation(reduceMotion ? nil : .bouncy(duration: 0.35)) {
+            reactingTo = reactingTo == photo.id ? nil : photo.id
+        }
+    }
+
+    /// Your reaction, or taking it back when it is the one you gave.
+    private func choose(_ emoji: String, on photo: Photo) {
+        guard let onReact else { return }
+        onReact(photo, photo.reaction(of: me) == emoji ? nil : emoji)
+        Haptics.light()
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { reactingTo = nil }
     }
 
     /// With captions, a tap puts them away or brings them back. Without, it opens the post (in
     /// the feed) or shows who is tagged.
     private func singleTap() {
+        // An open row of reactions closes first, and the tap does nothing else.
+        if reactingTo != nil {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { reactingTo = nil }
+            return
+        }
         if hasCaptions {
             withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.3)) { captionsHidden.toggle() }
         } else if let onTap {

@@ -57,6 +57,7 @@ actor MockSundaeAPI: SundaeAPI {
                     if tag.taggedUser.id == user.id { tag.taggedUser = user }
                     return tag
                 }
+                photo.reactions = photo.reactions.map { $0.user.id == user.id ? PhotoReaction(emoji: $0.emoji, user: user) : $0 }
                 return photo
             }
             dumps[id] = dump
@@ -271,6 +272,21 @@ actor MockSundaeAPI: SundaeAPI {
                         commentCount: existing?.commentCount ?? 0, postedLate: existing?.postedLate ?? late)
         dumps[dumpID] = dump
         return dump
+    }
+
+    func setReaction(photoID: ID, emoji: String?) async throws -> Photo {
+        let me = try requireSignedIn()
+        try requireSunday()
+        if let emoji, !PhotoReaction.choices.contains(emoji) { throw SundaeError.notFound }
+        for (dumpID, var dump) in dumps {
+            guard let p = dump.photos.firstIndex(where: { $0.id == photoID }) else { continue }
+            guard canRead(dump, as: me.id) else { throw SundaeError.notFound }
+            dump.photos[p].reactions.removeAll { $0.user.id == me.id }
+            if let emoji { dump.photos[p].reactions.append(PhotoReaction(emoji: emoji, user: me)) }
+            dumps[dumpID] = dump
+            return dump.photos[p]
+        }
+        throw SundaeError.notFound
     }
 
     func deleteDump(id: ID) async throws {
@@ -707,6 +723,9 @@ actor MockSundaeAPI: SundaeAPI {
                 dump.photos[p].tags.removeAll {
                     ($0.taggedUser.id == me.id && authorID == userID) || ($0.taggedUser.id == userID && authorID == me.id)
                 }
+                dump.photos[p].reactions.removeAll {
+                    ($0.user.id == me.id && authorID == userID) || ($0.user.id == userID && authorID == me.id)
+                }
             }
             dumps[dumpID] = dump
         }
@@ -822,8 +841,13 @@ actor MockSundaeAPI: SundaeAPI {
                         tags.append(Tag(id: "t_\(photoID)_\(other.username)", photoID: photoID, taggerID: friend.id, taggedUser: other,
                                         status: .approved, respondedAt: sunday.addingTimeInterval(3600 * 6)))
                     }
+                    // A few reactions on some photos, so the corner pill shows in the demo.
+                    let reactors = n % 2 == 0 ? Array(friends.filter { $0.id != friend.id }.prefix((w + i + n) % 4)) : []
+                    let reactions = reactors.enumerated().map { k, user in
+                        PhotoReaction(emoji: PhotoReaction.choices[(i + n + k * 2) % PhotoReaction.choices.count], user: user)
+                    }
                     photos.append(Photo(id: photoID, dumpID: dumpID, order: n, source: photo(seedCounter, size),
-                                        width: size.0, height: size.1, altText: nil, tags: tags))
+                                        width: size.0, height: size.1, altText: nil, tags: tags, reactions: reactions))
                 }
                 let likers = friends.filter { $0.id != friend.id }.prefix((w + i) % 4 + (w == 0 ? 0 : 1)).map { $0 }
                 let createdAt = sunday.addingTimeInterval(3600 * 8 + Double(i) * 1500)

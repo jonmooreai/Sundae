@@ -30,6 +30,9 @@ protocol SundaeAPI: Sendable {
     func saveDump(_ draft: DumpDraft, weekStart: Date) async throws -> Dump
     func deleteDump(id: ID) async throws
     func setLike(dumpID: ID, liked: Bool) async throws -> Dump
+    /// Your reaction to one photo, one of `PhotoReaction.choices`; nil takes it back. The photo
+    /// comes back with everyone's.
+    func setReaction(photoID: ID, emoji: String?) async throws -> Photo
     func comments(dumpID: ID) async throws -> [Comment]
     /// `parentID` makes it a reply to that comment.
     func addComment(dumpID: ID, body: String, replyingTo parentID: ID?) async throws -> Comment

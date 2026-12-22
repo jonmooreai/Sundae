@@ -13,10 +13,17 @@ struct FeedMoments: View {
 
     private var feed: FeedStore { model.feed }
 
+    /// Friends who tagged each other this week, on Sunday.
+    private var sharedMoments: [SharedMoment] {
+        guard model.isSunday, feed.hasLoaded else { return [] }
+        return Array(SharedMoment.find(in: feed.thisWeek(model.currentWeekStart), me: model.currentUser?.id).prefix(2))
+    }
+
     var body: some View {
         let wrap = wrapSummary
         let holiday = holidayToday
-        if anniversary != nil && !dismissedAnniversary || wrap != nil || holiday != nil {
+        let together = sharedMoments
+        if anniversary != nil && !dismissedAnniversary || wrap != nil || holiday != nil || !together.isEmpty {
             VStack(spacing: 12) {
                 if let holiday {
                     HolidayCard(holiday: holiday) {
@@ -31,6 +38,12 @@ struct FeedMoments: View {
                         MomentMemory.anniversaryShownWeekStart = model.currentWeekStart
                         withAnimation { dismissedAnniversary = true }
                     }
+                }
+                ForEach(together) { moment in
+                    SharedMomentCard(moment: moment, me: model.currentUser?.id) { shot in
+                        open(.dump(shot.photo.dumpID, photo: shot.photo.id))
+                    }
+                    .transition(.opacity)
                 }
                 if let wrap {
                     SundayWrapCard(summary: wrap) {

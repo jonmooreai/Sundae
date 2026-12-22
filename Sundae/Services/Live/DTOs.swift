@@ -66,15 +66,23 @@ enum DTO {
         let tags: [Tag]
         let hasFingerprint: Bool?
         let madeWithAi: Bool?
+        /// Missing from a server older than reactions.
+        let reactions: LossyList<Reaction>?
 
         private enum CodingKeys: String, CodingKey {
-            case id, dumpId, order, url, width, height, altText, caption, tags, hasFingerprint, madeWithAi
+            case id, dumpId, order, url, width, height, altText, caption, tags, hasFingerprint, madeWithAi, reactions
+        }
+
+        struct Reaction: Decodable {
+            let emoji: String
+            let user: User
         }
 
         var model: Sundae.Photo {
             Sundae.Photo(id: id, dumpID: dumpId, order: order, source: .remote(url), width: width, height: height,
                          altText: altText, caption: caption, tags: tags.map(\.model), hasFingerprint: hasFingerprint,
-                         madeWithAI: madeWithAi)
+                         madeWithAI: madeWithAi,
+                         reactions: (reactions?.elements ?? []).map { PhotoReaction(emoji: $0.emoji, user: $0.user.model) })
         }
 
         /// Width and height only shape the frame, so an odd value (a fraction, a huge number,
@@ -211,6 +219,7 @@ enum DTO {
         let commentId: String?
         let commentBody: String?
         let relationship: String?
+        let emoji: String?
 
         private struct UnknownKind: Error {}
 
@@ -219,7 +228,7 @@ enum DTO {
             return Sundae.ActivityItem(id: id, kind: known, actor: actor.model, at: at, dumpID: dumpId,
                                        weekStart: weekStart.map(DTO.weekDate), photo: photoUrl.map { .remote($0) },
                                        commentID: commentId, commentBody: commentBody,
-                                       relationship: DTO.relationship(relationship ?? "none"))
+                                       relationship: DTO.relationship(relationship ?? "none"), emoji: emoji)
         }
     }
 
@@ -457,6 +466,10 @@ enum DTO {
 
     struct LikeBody: Encodable {
         let liked: Bool
+    }
+
+    struct ReactionBody: Encodable {
+        let emoji: String
     }
 
     struct CommentBody: Encodable {

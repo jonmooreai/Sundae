@@ -78,10 +78,54 @@ struct Photo: Identifiable, Hashable, Codable, Sendable {
     var hasFingerprint: Bool? = nil
     /// The poster's phone found it was made with AI.
     var madeWithAI: Bool? = nil
+    /// One a person, oldest first.
+    var reactions: [PhotoReaction] = []
+
+    /// What `userID` reacted with, if anything.
+    func reaction(of userID: ID?) -> String? {
+        reactions.first { $0.user.id == userID }?.emoji
+    }
 
     var aspectRatio: CGFloat { height == 0 ? 1 : CGFloat(width) / CGFloat(height) }
     /// Tags that should be drawn: pending and approved. Declined and removed tags vanish everywhere.
     var visibleTags: [Tag] { tags.filter { $0.status == .pending || $0.status == .approved } }
+}
+
+/// One person's reaction to one photo.
+struct PhotoReaction: Hashable, Codable, Sendable {
+    var emoji: String
+    var user: User
+
+    /// The six a photo can have, the same as the server's.
+    static let choices = ["❤️", "😂", "😮", "🥹", "🔥", "👏"]
+
+    /// The different reactions on a photo, most given first, then in the order of `choices`.
+    static func summary(_ reactions: [PhotoReaction]) -> [String] {
+        var counts: [String: Int] = [:]
+        for reaction in reactions { counts[reaction.emoji, default: 0] += 1 }
+        return counts.keys.sorted { a, b in
+            if counts[a] != counts[b] { return counts[a, default: 0] > counts[b, default: 0] }
+            return (choices.firstIndex(of: a) ?? 99) < (choices.firstIndex(of: b) ?? 99)
+        }
+    }
+}
+
+extension Dump {
+    /// This week with `user`'s reaction to one photo set to `emoji`, or taken off with nil.
+    func reacting(photoID: ID, emoji: String?, as user: User) -> Dump {
+        var dump = self
+        guard let index = dump.photos.firstIndex(where: { $0.id == photoID }) else { return dump }
+        dump.photos[index].reactions.removeAll { $0.user.id == user.id }
+        if let emoji { dump.photos[index].reactions.append(PhotoReaction(emoji: emoji, user: user)) }
+        return dump
+    }
+
+    /// This week with `photo` in place of its old copy.
+    func replacing(_ photo: Photo) -> Dump {
+        var dump = self
+        if let index = dump.photos.firstIndex(where: { $0.id == photo.id }) { dump.photos[index] = photo }
+        return dump
+    }
 }
 
 struct Dump: Identifiable, Hashable, Codable, Sendable {
@@ -202,6 +246,8 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
         case followAccepted = "follow_accepted"
         /// Someone you tagged said yes.
         case tagApproved = "tag_approved"
+        /// A reaction on one of your photos.
+        case reaction
     }
 
     var id: String
@@ -215,6 +261,8 @@ struct ActivityItem: Identifiable, Hashable, Sendable {
     var commentBody: String?
     /// How you stand with the actor, for the Follow back button on a new follower.
     var relationship: Relationship
+    /// The reaction, for `.reaction`.
+    var emoji: String? = nil
 }
 
 /// A photo that landed on someone's profile through an approved tag.
