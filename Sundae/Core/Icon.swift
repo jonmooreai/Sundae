@@ -34,10 +34,13 @@ enum Ph: String, CaseIterable, Sendable {
     case mapPin = "map-pin"
     case moon
     case pencilSimple = "pencil-simple"
+    case play
     case plus
     case plusSquare = "plus-square"
     case shuffle
     case smiley
+    case speakerSimpleHigh = "speaker-simple-high"
+    case speakerSimpleSlash = "speaker-simple-slash"
     case sun
     case tag
     case textAa = "text-aa"
@@ -103,6 +106,9 @@ enum Glyph {
     static var saturation: Ph { .drop }
     static var warmth: Ph { .thermometer }
     static var react: Ph { .smiley }
+    static var play: Ph { .play }
+    static var soundOn: Ph { .speakerSimpleHigh }
+    static var soundOff: Ph { .speakerSimpleSlash }
 }
 
 enum IconWeight {

@@ -68,9 +68,14 @@ enum DTO {
         let madeWithAi: Bool?
         /// Missing from a server older than reactions.
         let reactions: LossyList<Reaction>?
+        /// A clip or a Live Photo's movement, from a server that has them.
+        let videoUrl: URL?
+        let videoSeconds: Double?
+        let live: Bool?
 
         private enum CodingKeys: String, CodingKey {
             case id, dumpId, order, url, width, height, altText, caption, tags, hasFingerprint, madeWithAi, reactions
+            case videoUrl, videoSeconds, live
         }
 
         struct Reaction: Decodable {
@@ -82,7 +87,8 @@ enum DTO {
             Sundae.Photo(id: id, dumpID: dumpId, order: order, source: .remote(url), width: width, height: height,
                          altText: altText, caption: caption, tags: tags.map(\.model), hasFingerprint: hasFingerprint,
                          madeWithAI: madeWithAi,
-                         reactions: (reactions?.elements ?? []).map { PhotoReaction(emoji: $0.emoji, user: $0.user.model) })
+                         reactions: (reactions?.elements ?? []).map { PhotoReaction(emoji: $0.emoji, user: $0.user.model) },
+                         video: videoUrl.map { PhotoVideo(source: .remote($0), seconds: videoSeconds ?? 0, isLive: live == true) })
         }
 
         /// Width and height only shape the frame, so an odd value (a fraction, a huge number,
@@ -448,6 +454,9 @@ enum DTO {
         var fingerprint: String? = nil
         /// Sent only when true: the original file said it was made with AI.
         var madeWithAi: Bool? = nil
+        /// A new photo's movie, uploaded as MP4: a clip, or a Live Photo's movement when `live`.
+        var videoUploadId: String? = nil
+        var live: Bool? = nil
     }
 
     struct Fingerprints: Encodable {
@@ -513,6 +522,9 @@ extension DTO.Photo {
         hasFingerprint = try? container.decodeIfPresent(Bool.self, forKey: .hasFingerprint)
         madeWithAi = try? container.decodeIfPresent(Bool.self, forKey: .madeWithAi)
         reactions = try? container.decodeIfPresent(DTO.LossyList<Reaction>.self, forKey: .reactions)
+        videoUrl = try? container.decodeIfPresent(URL.self, forKey: .videoUrl)
+        videoSeconds = try? container.decodeIfPresent(Double.self, forKey: .videoSeconds)
+        live = try? container.decodeIfPresent(Bool.self, forKey: .live)
     }
 }
 

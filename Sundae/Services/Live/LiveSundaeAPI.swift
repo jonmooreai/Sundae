@@ -136,9 +136,14 @@ actor LiveSundaeAPI: SundaeAPI {
                                              height: photo.height, altText: alt, caption: photo.caption, taggedUserIds: tagged))
             case .data(let data):
                 let uploadID = try await upload(data, for: photo)
-                inputs.append(DTO.PhotoInput(id: nil, uploadId: uploadID, replaces: photo.replaces, order: order, width: photo.width,
-                                             height: photo.height, altText: alt, caption: photo.caption, taggedUserIds: tagged,
-                                             fingerprint: PhotoFingerprint.of(data), madeWithAi: photo.madeWithAI ? true : nil))
+                var input = DTO.PhotoInput(id: nil, uploadId: uploadID, replaces: photo.replaces, order: order, width: photo.width,
+                                           height: photo.height, altText: alt, caption: photo.caption, taggedUserIds: tagged,
+                                           fingerprint: PhotoFingerprint.of(data), madeWithAi: photo.madeWithAI ? true : nil)
+                if let video = photo.postedVideo, case .draft = video.source {
+                    input.videoUploadId = try await uploadMovie(video, for: photo)
+                    input.live = video.isLive
+                }
+                inputs.append(input)
             case .placeholder:
                 continue
             }
@@ -147,6 +152,20 @@ actor LiveSundaeAPI: SundaeAPI {
         let saved: DTO.Dump = try await client.put("v1/me/dumps/\(DTO.weekString(weekStart))", body: body)
         uploads = [:]
         return saved.model
+    }
+
+    /// A photo's movie, sent as it was made on the phone. Once per photo, like its picture.
+    private func uploadMovie(_ video: PhotoVideo, for photo: DraftPhoto) async throws -> String {
+        let key = "\(photo.id)#movie"
+        if let existing = uploads[key] { return existing }
+        guard let data = try? Data(contentsOf: video.url) else { throw SundaeError.invalidPhoto }
+        let ticket: DTO.UploadTicket = try await client.post(
+            "v1/uploads",
+            body: DTO.UploadRequest(contentType: "video/mp4", byteSize: data.count, width: photo.width, height: photo.height)
+        )
+        try await uploader.upload(data, to: ticket.url, headers: ticket.headers ?? [:], contentType: "video/mp4")
+        uploads[key] = ticket.uploadId
+        return ticket.uploadId
     }
 
     private func upload(_ data: Data, for photo: DraftPhoto) async throws -> String {

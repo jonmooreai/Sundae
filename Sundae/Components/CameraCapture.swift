@@ -77,7 +77,7 @@ struct PhotoSources: ViewModifier {
         content
             .photosPicker(isPresented: $showsPicker, selection: $items,
                           maxSelectionCount: max(1, compose.draft.remainingSlots),
-                          selectionBehavior: .ordered, matching: .images, photoLibrary: .shared())
+                          selectionBehavior: .ordered, matching: .any(of: [.images, .videos]), photoLibrary: .shared())
             .onChange(of: items) { _, picked in
                 guard !picked.isEmpty else { return }
                 Task {

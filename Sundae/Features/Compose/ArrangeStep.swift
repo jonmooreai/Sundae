@@ -141,6 +141,11 @@ struct ArrangeStep: View {
                         }
                         .overlay(alignment: .topTrailing) {
                             HStack(spacing: 6) {
+                            if let video = photo.video {
+                                MotionChip(video: video, isOn: photo.keepsMotion) {
+                                    compose.setMotion(for: photo.id, on: !photo.keepsMotion)
+                                }
+                            }
                             if Self.canEdit(photo) {
                                 Button { editing = photo } label: {
                                     HStack(spacing: 5) {
@@ -232,8 +237,10 @@ struct ArrangeStep: View {
         }
     }
 
-    /// A demo placeholder has no pixels to edit; everything else does.
+    /// A demo placeholder has no pixels to edit, and a photo that moves keeps its first frame as
+    /// it was; everything else can be edited.
     private static func canEdit(_ photo: DraftPhoto) -> Bool {
+        if photo.video != nil { return false }
         if case .placeholder = photo.original?.source ?? photo.source { return false }
         return true
     }
@@ -450,5 +457,56 @@ private struct MadeWithAINudgeCard: View {
         .padding(.bottom, 12)
         .frame(maxWidth: Theme.actionsWidth + 40)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// Over a photo that moves while it's being arranged: a clip's length, or Live, which can be
+/// turned off so the photo goes as a still.
+private struct MotionChip: View {
+    let video: PhotoVideo
+    let isOn: Bool
+    let toggle: () -> Void
+
+    /// Only a movie not sent yet can be left behind; a posted one stays as it was shared.
+    private var canToggle: Bool {
+        if case .draft = video.source { return true }
+        return false
+    }
+
+    var body: some View {
+        if video.isLive, !canToggle {
+            Text("Live")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .background(.regularMaterial, in: Capsule())
+                .accessibilityLabel("Live Photo")
+        } else if video.isLive {
+            Button(action: toggle) {
+                Text(isOn ? "Live" : "Live off")
+                    .font(.footnote.weight(.semibold))
+                    .strikethrough(!isOn)
+                    .foregroundStyle(isOn ? .primary : .secondary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(.regularMaterial, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isOn ? "Live Photo, moves when pressed" : "Live Photo, sent as a still")
+            .accessibilityHint(isOn ? "Sends it as a still instead" : "Sends it with its movement")
+            .accessibilityIdentifier("live-toggle")
+        } else {
+            HStack(spacing: 5) {
+                Icon(Glyph.play, weight: .fill, size: 13)
+                Text(video.lengthLabel).monospacedDigit()
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(.regularMaterial, in: Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Clip, \(Int(video.seconds.rounded())) seconds")
+        }
     }
 }

@@ -18,6 +18,17 @@ struct DataExport: Sendable, Equatable {
         var bytes: Data? = nil
         let caption: String?
         let altText: String?
+        /// A clip, or a Live Photo's movement: photos/2026-10-19/01.mp4.
+        var videoPath: String? = nil
+        var videoURL: URL? = nil
+        var isLive = false
+    }
+
+    /// One file to fetch into the folder.
+    struct Download: Sendable, Equatable {
+        let path: String
+        let url: URL?
+        var bytes: Data? = nil
     }
 
     /// The record itself, kept as data.json.
@@ -26,6 +37,15 @@ struct DataExport: Sendable, Equatable {
     let weeks: [Week]
 
     var photos: [PhotoFile] { weeks.flatMap(\.photos) }
+
+    /// Every photo, and every movie with one.
+    var downloads: [Download] {
+        photos.flatMap { photo -> [Download] in
+            let picture = Download(path: photo.path, url: photo.url, bytes: photo.bytes)
+            guard let videoPath = photo.videoPath else { return [picture] }
+            return [picture, Download(path: videoPath, url: photo.videoURL)]
+        }
+    }
 
     private struct Record: Decodable {
         struct Account: Decodable { let username: String }
@@ -39,6 +59,8 @@ struct DataExport: Sendable, Equatable {
             let url: URL?
             let caption: String?
             let altText: String?
+            let videoUrl: URL?
+            let live: Bool?
         }
         let account: Account
         let weeks: [Week]
@@ -52,8 +74,11 @@ struct DataExport: Sendable, Equatable {
         let weeks = record.weeks.enumerated().map { index, week in
             let folder = safeDay(week.weekStart) ?? "week-\(index + 1)"
             let photos = week.photos.sorted { $0.order < $1.order }.enumerated().map { n, photo in
-                PhotoFile(path: "photos/\(folder)/\(String(format: "%02d", n + 1)).jpg", url: photo.url,
-                          bytes: photo.url.flatMap { bytes[$0] }, caption: photo.caption, altText: photo.altText)
+                let stem = "photos/\(folder)/\(String(format: "%02d", n + 1))"
+                return PhotoFile(path: "\(stem).jpg", url: photo.url, bytes: photo.url.flatMap { bytes[$0] },
+                                 caption: photo.caption, altText: photo.altText,
+                                 videoPath: photo.videoUrl == nil ? nil : "\(stem).mp4", videoURL: photo.videoUrl,
+                                 isLive: photo.live == true)
             }
             return Week(weekStart: folder, caption: week.caption, photos: photos)
         }
@@ -81,6 +106,8 @@ struct DataExporter: Sendable {
     }
 
     var fetch: @Sendable (URL) async throws -> Data = { url in
+        // The demo's own movies are files on this phone.
+        if url.isFileURL { return try Data(contentsOf: url) }
         let (data, response) = try await URLSession.shared.data(from: url)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw SundaeError.notFound }
         return data
@@ -105,7 +132,7 @@ struct DataExporter: Sendable {
         try export.json.prettyJSON.write(to: folder.appending(path: "data.json"))
         try Data(Self.page(for: export, on: day).utf8).write(to: folder.appending(path: "Your weeks.html"))
 
-        let files = export.photos
+        let files = export.downloads
         await progress(0, files.count)
         var done = 0
         var missing = 0
@@ -134,8 +161,8 @@ struct DataExporter: Sendable {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    /// One photo into its place, trying twice. False when it couldn't be had.
-    private func save(_ file: DataExport.PhotoFile, in folder: URL) async -> Bool {
+    /// One file into its place, trying twice. False when it couldn't be had.
+    private func save(_ file: DataExport.Download, in folder: URL) async -> Bool {
         let target = folder.appending(path: file.path)
         do {
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -198,7 +225,7 @@ struct DataExporter: Sendable {
         .caption { margin: 0 0 12px; white-space: pre-wrap; }
         .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
         figure { margin: 0; background: var(--card); border-radius: 14px; overflow: hidden; }
-        img { display: block; width: 100%; height: auto; }
+        img, video { display: block; width: 100%; height: auto; }
         figcaption { padding: 8px 12px 10px; font-size: 14px; white-space: pre-wrap; }
         </style>
         </head>
@@ -219,7 +246,11 @@ struct DataExporter: Sendable {
             }
             html += "<div class=\"grid\">\n"
             for photo in week.photos {
-                html += "<figure><img src=\"\(escape(photo.path))\" alt=\"\(escape(photo.altText ?? photo.caption ?? ""))\" loading=\"lazy\">"
+                if let video = photo.videoPath, !photo.isLive {
+                    html += "<figure><video src=\"\(escape(video))\" poster=\"\(escape(photo.path))\" controls playsinline preload=\"none\"></video>"
+                } else {
+                    html += "<figure><img src=\"\(escape(photo.path))\" alt=\"\(escape(photo.altText ?? photo.caption ?? ""))\" loading=\"lazy\">"
+                }
                 if let caption = photo.caption, !caption.isEmpty {
                     html += "<figcaption>\(escape(caption))</figcaption>"
                 }
