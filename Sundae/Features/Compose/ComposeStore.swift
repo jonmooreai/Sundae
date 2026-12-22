@@ -382,17 +382,19 @@ final class ComposeStore {
         }
     }
 
-    /// Called when the network comes back. Posts the queued dump if it is still this week.
-    func retryQueuedPost(currentWeekStart: Date, isSunday: Bool) async -> Dump? {
+    /// Called when the network comes back. Posts the queued dump if its week is still open: this
+    /// week on its Sunday, or the week that just ended on Monday morning (`lateWeekStart`).
+    func retryQueuedPost(currentWeekStart: Date, isSunday: Bool, lateWeekStart: Date? = nil) async -> Dump? {
         guard queuedOffline, !isSaving else { return nil }
-        guard isSunday, loadedWeekStart == currentWeekStart else {
-            // Sunday ended before the network came back. The missed week stays empty, by design.
+        let open = (isSunday && loadedWeekStart == currentWeekStart) || (lateWeekStart != nil && loadedWeekStart == lateWeekStart)
+        guard open, let week = loadedWeekStart else {
+            // The week closed before the network came back. The missed week stays empty, by design.
             pendingStore.clear()
             queuedOffline = false
             errorMessage = SundaeError.dumpLocked.localizedDescription
             return nil
         }
-        return await save(weekStart: currentWeekStart)
+        return await save(weekStart: week)
     }
 
     func delete() async -> ID? {

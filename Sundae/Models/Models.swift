@@ -98,6 +98,8 @@ struct Dump: Identifiable, Hashable, Codable, Sendable {
     var commentCount: Int
     /// True for the author's first week ever. Friends see a small card for it.
     var isAuthorsFirst: Bool? = nil
+    /// Shared on the Monday morning after its Sunday, in the hours before noon.
+    var postedLate = false
 
     var isLocked: Bool { lockedAt != nil }
     /// Everyone tagged anywhere in the dump, once each, for the "with Maya, Theo" line.
@@ -408,10 +410,13 @@ struct AccountSettings: Hashable, Codable, Sendable {
     var notifyFollowRequests = true
     var notifyLikesAndComments = true
     var notifyTagApproved = false
+    /// The first friend to share on Sunday, and a roundup of everyone at 6 pm.
+    var notifyFriendsPosted = true
 
     /// The switches that need iOS's permission to show anything.
     private var notificationSwitches: [Bool] {
-        [notifySundayReminder, notifyLastCall, notifyTags, notifyFollowRequests, notifyLikesAndComments, notifyTagApproved]
+        [notifySundayReminder, notifyLastCall, notifyTags, notifyFollowRequests, notifyLikesAndComments, notifyTagApproved,
+         notifyFriendsPosted]
     }
 
     var wantsAnyNotification: Bool { notificationSwitches.contains(true) }
@@ -443,6 +448,7 @@ struct AccountSettingsPatch: Hashable, Sendable {
     var notifyFollowRequests: Bool?
     var notifyLikesAndComments: Bool?
     var notifyTagApproved: Bool?
+    var notifyFriendsPosted: Bool?
 
     init() {}
 
@@ -458,6 +464,7 @@ struct AccountSettingsPatch: Hashable, Sendable {
         if new.notifyFollowRequests != old.notifyFollowRequests { notifyFollowRequests = new.notifyFollowRequests }
         if new.notifyLikesAndComments != old.notifyLikesAndComments { notifyLikesAndComments = new.notifyLikesAndComments }
         if new.notifyTagApproved != old.notifyTagApproved { notifyTagApproved = new.notifyTagApproved }
+        if new.notifyFriendsPosted != old.notifyFriendsPosted { notifyFriendsPosted = new.notifyFriendsPosted }
     }
 
     var isEmpty: Bool { self == AccountSettingsPatch() }
@@ -475,6 +482,7 @@ struct AccountSettingsPatch: Hashable, Sendable {
         if let notifyFollowRequests { result.notifyFollowRequests = notifyFollowRequests }
         if let notifyLikesAndComments { result.notifyLikesAndComments = notifyLikesAndComments }
         if let notifyTagApproved { result.notifyTagApproved = notifyTagApproved }
+        if let notifyFriendsPosted { result.notifyFriendsPosted = notifyFriendsPosted }
         return result
     }
 }

@@ -146,3 +146,39 @@ struct TagRequestsNote: View {
         .accessibilityIdentifier("tag-requests-note")
     }
 }
+
+/// On Monday morning, for whoever missed Sunday: the week that just ended can still be shared
+/// until noon.
+struct LateWeekNote: View {
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                Icon(Glyph.photos, weight: .fill, size: 22)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Missed Sundae? Share last week")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("There's still time, until noon")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Icon(Glyph.chevronRight, weight: .bold, size: 14)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: 52)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("late-week-note")
+    }
+}

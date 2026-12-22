@@ -40,7 +40,7 @@ struct TagPickerSheet: View {
                                 }
                             } label: {
                                 HStack {
-                                    UserRow(user: user, subtitle: MomentMemory.birthday(user.birthday, fallsInWeekStarting: model.currentWeekStart, calendar: model.clock.calendar) ? "Birthday this week" : nil)
+                                    UserRow(user: user, subtitle: MomentMemory.birthday(user.birthday, fallsInWeekStarting: model.composeWeekStart, calendar: model.clock.calendar) ? "Birthday this week" : nil)
                                     ZStack {
                                         Circle().strokeBorder(isOn ? Color.accentColor : Theme.hairline, lineWidth: 1.5)
                                         if isOn {

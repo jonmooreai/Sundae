@@ -17,6 +17,7 @@ struct DumpDetailView: View {
     @State private var errorMessage: String?
     @State private var reporting = false
     @State private var confirmDelete = false
+    @State private var confirmBlock: User?
     @State private var showFullScreen = false
     @State private var showComments = false
     @State private var focusComposer = false
@@ -62,6 +63,14 @@ struct DumpDetailView: View {
         }
         .sheet(isPresented: $reporting) {
             ReportSheet(target: .dump, targetID: dumpID)
+        }
+        .confirmsBlock($confirmBlock) { user in
+            Task {
+                try? await model.api.block(userID: user.id)
+                await model.feed.load(refresh: true)
+                // Their week is out of reach now, so its page goes too.
+                dismiss()
+            }
         }
         .confirmationDialog("Delete this week's post?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -133,9 +142,7 @@ struct DumpDetailView: View {
                     }
                 } else {
                     Button { reporting = true } label: { Label { Text("Report") } icon: { Glyph.flag.regular } }
-                    Button(role: .destructive) {
-                        Task { try? await model.api.block(userID: dump.author.id) }
-                    } label: {
+                    Button(role: .destructive) { confirmBlock = dump.author } label: {
                         Label { Text("Block \(dump.author.firstName)") } icon: { Glyph.block.regular }
                     }
                 }

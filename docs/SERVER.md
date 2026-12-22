@@ -97,7 +97,8 @@ Signed in to Cloudflare, about five minutes:
    - **Build watch paths:** `server/api/*` and `wrangler.jsonc`, so app-only pushes don't
      rebuild it.
 5. **Deploy.** Each push to `main` deploys with `npx wrangler deploy`, which also applies
-   `wrangler.jsonc`: the workers.dev address on, preview addresses off, the daily cron.
+   `wrangler.jsonc`: the workers.dev address on, preview addresses off, the hourly cron (the
+   Sunday 6 pm roundup wherever it is 6 pm, and the daily cleanup at 9 UTC).
 
 ## 3. Check it
 

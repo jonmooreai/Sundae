@@ -175,6 +175,42 @@ final class AppModel {
     var isSignedIn: Bool { currentUser != nil }
     var currentWeekStart: Date { clock.weekStart() }
 
+    /// On Monday morning before noon, the week that just ended: it can still be shared until noon.
+    var lateWeekStart: Date? { clock.lateWeekStart() }
+    /// Set while compose is sharing the week that just ended, rather than this one.
+    private(set) var sharingLateWeek: Date?
+    var isSharingLate: Bool { sharingLateWeek != nil }
+    /// The week compose shares: this one, or on Monday morning the one that ended at midnight.
+    var composeWeekStart: Date { sharingLateWeek ?? currentWeekStart }
+    /// True on Monday morning when the week that just ended has nothing in it yet.
+    private(set) var lateWeekIsEmpty = false
+
+    /// Looks for a week shared last Sunday, during the Monday-morning hours it can still be shared.
+    func checkLateWeek() async {
+        guard let week = lateWeekStart, isSignedIn else { lateWeekIsEmpty = false; return }
+        if shared.postedWeekStart == week { lateWeekIsEmpty = false; return }
+        do {
+            lateWeekIsEmpty = try await api.myDump(weekStart: week) == nil
+        } catch {
+            // Offline, or a server older than Monday mornings: no card, rather than one that can't post.
+            lateWeekIsEmpty = false
+        }
+    }
+
+    /// Opens compose for the week that just ended.
+    func shareLateWeek() async {
+        guard let week = lateWeekStart else { lateWeekIsEmpty = false; return }
+        sharingLateWeek = week
+        await compose.load(weekStart: week)
+        compose.present(compose.hasPosted ? .arrange : .pick)
+    }
+
+    /// Compose closed after sharing late: back to this week.
+    func finishedSharingLate() {
+        sharingLateWeek = nil
+        Task { await checkLateWeek() }
+    }
+
     init() {
         let defaults = UserDefaults.standard
         // A UI test launch starts from nothing on the phone: no saved ideas, no idea shuffled to, no
@@ -315,7 +351,7 @@ final class AppModel {
         guard isSignedIn else { return }
         // After an offline launch the settings the reminders follow are still to come.
         if accountSettings == nil, await loadAccountSettings() != nil { scheduleReminders() }
-        if let dump = await compose.retryQueuedPost(currentWeekStart: currentWeekStart, isSunday: isSunday) {
+        if let dump = await compose.retryQueuedPost(currentWeekStart: currentWeekStart, isSunday: isSunday, lateWeekStart: lateWeekStart) {
             feed.insertOwn(dump)
             shared.postedWeekStart = dump.weekStart
             scheduleReminders()
@@ -490,6 +526,12 @@ final class AppModel {
                 await refreshPendingCount()
                 if info.kind == "tag", !notifications.tagRequests.isEmpty { showsTagRequests = true }
             }
+            return
+        }
+        // A friend's week, or the 6 pm roundup of everyone's: the feed, fresh.
+        if info.kind == "friend_posted" || info.kind == "friends_roundup" {
+            requestedTab = .feed
+            Task { await feed.load(refresh: true) }
             return
         }
         requestedTab = .notifications

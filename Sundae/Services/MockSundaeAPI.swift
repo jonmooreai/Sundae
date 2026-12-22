@@ -227,22 +227,23 @@ actor MockSundaeAPI: SundaeAPI {
 
     func myDump(weekStart: Date) async throws -> Dump? {
         let me = try requireSignedIn()
-        try requireSunday()
         return dumps.values.first { $0.author.id == me.id && $0.weekStart == weekStart }
     }
 
     func saveDump(_ draft: DumpDraft, weekStart: Date) async throws -> Dump {
         let me = try requireSignedIn()
-        try requireSunday()
+        // Monday morning is for the week that just ended, for anyone who missed its Sunday.
+        let late = weekStart == clock.lateWeekStart()
+        if !late { try requireSunday() }
         guard (1...DumpDraft.maxPhotos).contains(draft.photos.count) else { throw SundaeError.tooManyPhotos }
         guard draft.photos.allSatisfy({ $0.taggedUsers.count <= DumpDraft.maxTagsPerPhoto }) else { throw SundaeError.tooManyTags }
         guard draft.caption.count <= DumpDraft.maxCaptionLength else { throw SundaeError.captionTooLong }
-        guard weekStart == clock.weekStart() else { throw SundaeError.dumpLocked }
+        guard late || weekStart == clock.weekStart() else { throw SundaeError.dumpLocked }
         try await latency()
 
         let taggable = Set(taggableIDs(for: me.id))
         let existing = dumps.values.first { $0.author.id == me.id && $0.weekStart == weekStart }
-        if let existing, existing.isLocked { throw SundaeError.dumpLocked }
+        if let existing, existing.isLocked, !late { throw SundaeError.dumpLocked }
 
         let dumpID = existing?.id ?? "d_\(UUID().uuidString)"
         let oldPhotos = Dictionary(uniqueKeysWithValues: (existing?.photos ?? []).map { ($0.id, $0) })
@@ -267,7 +268,7 @@ actor MockSundaeAPI: SundaeAPI {
                         createdAt: existing?.createdAt ?? clock.now(), lockedAt: nil, photos: photos,
                         commentsEnabled: draft.commentsEnabled,
                         likedBy: existing?.likedBy ?? [], likedByMe: false,
-                        commentCount: existing?.commentCount ?? 0)
+                        commentCount: existing?.commentCount ?? 0, postedLate: existing?.postedLate ?? late)
         dumps[dumpID] = dump
         return dump
     }
@@ -709,6 +710,16 @@ actor MockSundaeAPI: SundaeAPI {
             }
             dumps[dumpID] = dump
         }
+    }
+
+    func unblock(userID: ID) async throws {
+        _ = try requireSignedIn()
+        blocked.remove(userID)
+    }
+
+    func blockedUsers() async throws -> [User] {
+        _ = try requireSignedIn()
+        return blocked.compactMap { users[$0] }.sorted { $0.username < $1.username }
     }
 
     func report(_ report: Report) async throws {

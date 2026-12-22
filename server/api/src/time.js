@@ -73,3 +73,16 @@ export function recentWeekStarts(date, tz, count) {
   const first = weekStart(date, tz);
   return Array.from({ length: count }, (_, i) => addDays(first, -7 * i));
 }
+
+/** On a Monday morning before noon in `tz`, the week that ended at midnight: whoever missed
+ * Sunday can still share it until noon. Null at any other time. */
+export function lateWeek(date, tz) {
+  const p = zonedParts(date, tz);
+  if (p.weekday !== 1 || p.hour >= 12) return null;
+  return addDays(weekStart(date, tz), -7);
+}
+
+/** Noon on the Monday after the week starting `day`, in `tz`: when that week closes for good. */
+export function weekClosesAt(day, tz) {
+  return new Date(zonedMidnight(addDays(day, 7), tz).getTime() + 12 * 3600 * 1000);
+}

@@ -2,7 +2,7 @@
 // Built for a dozen friends on Cloudflare's free plan. No dependencies, no build step.
 
 import { b64url, hmac, newId, randomToken, sameString, sha256Hex, signToken, verifyAppleIdentityToken, verifyToken } from './crypto.js';
-import { addDays, isSunday, isValidDay, recentWeekStarts, safeZone, weekStart, zonedMidnight } from './time.js';
+import { addDays, isSunday, isValidDay, lateWeek, recentWeekStarts, safeZone, weekClosesAt, weekStart, zonedMidnight, zonedParts } from './time.js';
 import { ensureSchema } from './schema.js';
 import { storage } from './storage.js';
 import { PRIVACY_HTML } from './privacy.js';
@@ -40,7 +40,7 @@ const pixels = (value) => (Number.isInteger(value) && value > 0 && value <= 20_0
 const DEFAULT_SETTINGS = {
   is_public: false, auto_approve_user_ids: [], comments_enabled: true, hide_challenges: false,
   notify_sunday_reminder: true, notify_last_call: true, notify_tags: true, notify_follow_requests: true,
-  notify_likes_and_comments: true, notify_tag_approved: false,
+  notify_likes_and_comments: true, notify_tag_approved: false, notify_friends_posted: true,
 };
 
 // MARK: - Responses
@@ -88,9 +88,12 @@ export default {
   async fetch(request, env, context) {
     return handle(request, env, context);
   },
-  // Daily, from the cron in the repository's wrangler.jsonc.
-  async scheduled(_event, env, context) {
-    context.waitUntil(cleanUp(env));
+  // Hourly, from the cron in the repository's wrangler.jsonc: the 6 pm roundup wherever it is
+  // 6 pm, and once a day, at 9 UTC, the cleanup.
+  async scheduled(event, env, context) {
+    const now = new Date(event?.scheduledTime ?? Date.now());
+    context.waitUntil(sundayRoundup(env, now));
+    if (now.getUTCHours() === 9) context.waitUntil(cleanUp(env));
   },
 };
 
@@ -183,6 +186,12 @@ async function route(ctx, method, parts) {
     case 'POST uploads': return createUpload(ctx);
     case 'DELETE dumps/:': return deleteDump(ctx, b);
     case 'POST users/:/block': return block(ctx, b);
+    case 'DELETE users/:/block': return unblock(ctx, b);
+    case 'GET me/blocked': return blockedPeople(ctx);
+    // Your own week, any day; saving it is open on Sunday, and on Monday morning for the week
+    // that just ended (saveDump).
+    case 'GET me/dumps/:': return myDump(ctx, c);
+    case 'PUT me/dumps/:': return saveDump(ctx, c);
     case 'POST reports': return report(ctx);
   }
 
@@ -190,8 +199,6 @@ async function route(ctx, method, parts) {
   switch (key) {
     case 'GET feed': return feed(ctx);
     case 'GET dumps/:': return json(await dumpJSON(ctx, await readableDump(ctx, b)));
-    case 'GET me/dumps/:': return myDump(ctx, c);
-    case 'PUT me/dumps/:': return saveDump(ctx, c);
     case 'PUT dumps/:/like': return likeDump(ctx, b);
     case 'GET dumps/:/comments': return listComments(ctx, b);
     case 'POST dumps/:/comments': return addComment(ctx, b);
@@ -397,6 +404,7 @@ const PUSH_SWITCH = {
   like: 'notify_likes_and_comments', comment: 'notify_likes_and_comments', reply: 'notify_likes_and_comments',
   mention: 'notify_likes_and_comments', comment_like: 'notify_likes_and_comments',
   tag: 'notify_tags', tag_approved: 'notify_tag_approved',
+  friend_posted: 'notify_friends_posted', friends_roundup: 'notify_friends_posted',
   follow_request: 'notify_follow_requests', follow: 'notify_follow_requests', follow_accepted: 'notify_follow_requests',
 };
 
@@ -767,6 +775,19 @@ async function block(ctx, userId) {
   return empty();
 }
 
+/** Takes a block back. What the block removed (follows, tags, comments, likes) stays removed. */
+async function unblock(ctx, userId) {
+  await ctx.db.prepare('DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?').bind(ctx.me.id, userId).run();
+  return empty();
+}
+
+/** The people the caller has blocked, by username, so any of them can be unblocked. */
+async function blockedPeople(ctx) {
+  const { results } = await ctx.db.prepare(`
+    SELECT u.* FROM users u JOIN blocks b ON b.blocked_id = u.id WHERE b.blocker_id = ? ORDER BY u.username`).bind(ctx.me.id).all();
+  return json(await usersJSON(ctx, results));
+}
+
 async function report(ctx) {
   const input = await body(ctx.request);
   const targetType = clean(input.target_type, 20);
@@ -864,9 +885,16 @@ async function ownUpload(ctx, uploadId) {
 
 // MARK: - Dumps
 
+/** Null while the week can still be changed: this week, and the week that just ended until
+ * noon on Monday. Afterwards, that noon. */
 function lockedAt(dump, author, now) {
-  if (dump.week_start >= weekStart(now, author.timezone)) return null;
-  return zonedMidnight(addDays(dump.week_start, 7), author.timezone).toISOString();
+  if (dump.week_start >= weekStart(now, author.timezone) || dump.week_start === lateWeek(now, author.timezone)) return null;
+  return weekClosesAt(dump.week_start, author.timezone).toISOString();
+}
+
+/** Shared after its Sunday had ended, on the Monday morning. */
+function postedLate(dump, author) {
+  return dump.created_at >= zonedMidnight(addDays(dump.week_start, 7), author.timezone).toISOString();
 }
 
 /** Photos with their visible tags, keyed by photo id. Nobody blocked either way shows up tagged. */
@@ -941,7 +969,7 @@ async function dumpsJSON(ctx, dumps) {
     const likers = likes.filter((l) => l.dump_id === dump.id && !blocked.has(l.user_id)).map((l) => people.get(l.user_id)).filter(Boolean);
     out.push({
       id: dump.id, author: await userJSON(ctx, author), week_start: dump.week_start, caption: dump.caption || null,
-      created_at: dump.created_at, locked_at: lockedAt(dump, author, ctx.now),
+      created_at: dump.created_at, locked_at: lockedAt(dump, author, ctx.now), posted_late: postedLate(dump, author),
       photos: photos.filter((p) => p.dump_id === dump.id).map((p) => photoMap.get(p.id)),
       comments_enabled: Boolean(dump.comments_enabled),
       liked_by: await usersJSON(ctx, likers),
@@ -1000,7 +1028,10 @@ async function myDump(ctx, week) {
  * transaction: about twenty queries whether the week has one photo or fifteen. */
 async function saveDump(ctx, week) {
   const me = ctx.me;
-  if (!isValidDay(week) || week !== weekStart(ctx.now, me.timezone)) fail(423, 'dump_locked', 'That week is closed.');
+  // Monday morning is for the week that just ended, for anyone who missed its Sunday.
+  const late = isValidDay(week) && week === lateWeek(ctx.now, me.timezone);
+  if (!late) requireSunday(ctx);
+  if (!isValidDay(week) || (!late && week !== weekStart(ctx.now, me.timezone))) fail(423, 'dump_locked', 'That week is closed.');
   const input = await body(ctx.request);
   const caption = clean(input.caption, 10_000);
   if (caption.length > MAX_CAPTION) fail(400, 'caption_too_long', 'Captions are up to 300 characters.');
@@ -1101,7 +1132,75 @@ async function saveDump(ctx, week) {
   await storage(ctx.env).deleteMany(removed.map((p) => p.object_key));
   await markDuplicates(ctx, week);
   await notifyNewTags(ctx, dumpId);
+  if (!found && !late) await notifyFirstShare(ctx, week);
   return json(await dumpJSON(ctx, await db.prepare('SELECT * FROM dumps WHERE author_id = ? AND week_start = ?').bind(me.id, week).first()));
+}
+
+/** A first week shared this Sunday tells each follower, when nobody else they follow has shared
+ * yet: one banner a Sunday for the first friend, not one for every friend. The 6 pm roundup
+ * (sundayRoundup) tells them about the rest. */
+async function notifyFirstShare(ctx, week) {
+  if (!pushConfigured(ctx.env)) return;
+  const { results } = await ctx.db.prepare(`
+    SELECT u.* FROM users u JOIN follows f ON f.follower_id = u.id
+    WHERE f.followee_id = ?1 AND f.status = 'accepted'
+      AND u.id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?1)
+      AND u.id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?1)
+      AND NOT EXISTS (SELECT 1 FROM dumps d JOIN follows g ON g.followee_id = d.author_id
+        WHERE g.follower_id = u.id AND g.status = 'accepted' AND d.week_start = ?2 AND d.author_id != ?1
+          AND EXISTS (SELECT 1 FROM photos p WHERE p.dump_id = d.id))`).bind(ctx.me.id, week).all();
+  await notify(ctx, results, 'friend_posted',
+    { title: `${whoName(ctx.me)}'s week is here`, body: 'The first of your friends to share this Sundae.' },
+    { user_id: ctx.me.id });
+}
+
+const firstName = (user) => whoName(user).split(' ')[0];
+
+/** "Maya and Theo shared their weeks", "Maya, Theo and Sam ...", "Maya, Theo and 3 others ...". */
+export function roundupTitle(people) {
+  const names = people.map(firstName);
+  if (names.length === 2) return `${names[0]} and ${names[1]} shared their weeks`;
+  if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]} shared their weeks`;
+  return `${names[0]}, ${names[1]} and ${names.length - 2} others shared their weeks`;
+}
+
+/** At 6 pm on Sunday, wherever each person is: the friends who have shared this week, when there
+ * are at least two of them. Run every hour by the cron; it is 6 pm somewhere only once an hour,
+ * so each person hears once. Everyone due at one hour is on the same Sunday, so one query finds
+ * who shared for all of them, and one more finds their phones. */
+export async function sundayRoundup(env, now = new Date()) {
+  if (!pushConfigured(env)) return;
+  await ensureSchema(env.DB);
+  const db = env.DB;
+  const { results: people } = await db.prepare('SELECT * FROM users WHERE id IN (SELECT user_id FROM devices)').all();
+  const due = people.filter((user) => {
+    const p = zonedParts(now, user.timezone);
+    return p.weekday === 0 && p.hour === 18 && settingsOf(user).notify_friends_posted;
+  });
+  if (!due.length) return;
+  const week = weekStart(now, due[0].timezone);
+  const ids = JSON.stringify(due.map((u) => u.id));
+  const { results: shared } = await db.prepare(`
+    SELECT f.follower_id AS for_id, u.name, u.username FROM follows f
+      JOIN users u ON u.id = f.followee_id
+      JOIN dumps d ON d.author_id = u.id AND d.week_start = ?2
+    WHERE f.follower_id IN (SELECT value FROM json_each(?1)) AND f.status = 'accepted'
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = f.follower_id AND b.blocked_id = u.id)
+        OR (b.blocker_id = u.id AND b.blocked_id = f.follower_id))
+      AND EXISTS (SELECT 1 FROM photos p WHERE p.dump_id = d.id)
+    ORDER BY d.created_at, u.username`).bind(ids, week).all();
+  const { results: devices } = await db.prepare('SELECT user_id, token, environment FROM devices WHERE user_id IN (SELECT value FROM json_each(?))').bind(ids).all();
+  const gone = [];
+  for (const user of due) {
+    const friends = shared.filter((r) => r.for_id === user.id);
+    const phones = devices.filter((d) => d.user_id === user.id);
+    if (friends.length < 2 || !phones.length) continue;
+    gone.push(...await sendPush(env, phones, {
+      alert: { title: roundupTitle(friends), body: "Come see how everyone's week went." },
+      data: { kind: 'friends_roundup', week_start: week }, thread: 'friends_roundup',
+    }, now.getTime()));
+  }
+  if (gone.length) await db.prepare('DELETE FROM devices WHERE token IN (SELECT value FROM json_each(?))').bind(JSON.stringify(gone)).run();
 }
 
 /** Fingerprints for photos the caller posted before the app sent them: only their own, only

@@ -323,6 +323,15 @@ actor LiveSundaeAPI: SundaeAPI {
         let _: HTTPClient.Empty = try await client.post("v1/users/\(userID)/block")
     }
 
+    func unblock(userID: ID) async throws {
+        let _: HTTPClient.Empty = try await client.delete("v1/users/\(userID)/block")
+    }
+
+    func blockedUsers() async throws -> [User] {
+        let users: [DTO.User] = try await client.get("v1/me/blocked")
+        return users.map(\.model)
+    }
+
     func report(_ report: Report) async throws {
         let body = DTO.ReportBody(targetType: report.target.rawValue, targetId: report.targetID,
                                   reason: report.reason.rawValue, note: report.note.isEmpty ? nil : report.note)

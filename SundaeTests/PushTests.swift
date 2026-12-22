@@ -23,6 +23,8 @@ struct PushTests {
         settings.notifyFollowRequests = false
         settings.notifyLikesAndComments = false
         settings.notifyTagApproved = false
+        #expect(settings.wantsAnyNotification, "friends' weeks is still on")
+        settings.notifyFriendsPosted = false
         #expect(!settings.wantsAnyNotification)
         var wanted = settings
         wanted.notifyLikesAndComments = true
@@ -38,5 +40,6 @@ struct PushTests {
         #expect(info.dumpID == "d_123")
         #expect(info.userID == nil)
         #expect(PushInfo([:]).kind == "")
+        #expect(PushInfo(["kind": "friends_roundup", "week_start": "2026-10-19"]).kind == "friends_roundup")
     }
 }

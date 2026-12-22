@@ -100,6 +100,7 @@ struct WeekdayView: View {
             // Alongside the nearby ideas, never waiting on them: the model takes a few seconds a day.
             await written.refresh(clock: model.clock)
         }
+        .task(id: model.phase) { await model.checkLateWeek() }
         .onChange(of: store.restUntil) { _, until in
             guard let until else { return }
             Task {
@@ -127,6 +128,7 @@ struct WeekdayView: View {
             if phase == .active {
                 Task { await nearby.refresh(clock: model.clock) }
                 Task { await written.refresh(clock: model.clock) }
+                Task { await model.checkLateWeek() }
             }
         }
         .onChange(of: store.current?.id) { _, _ in justSaved = false }
@@ -142,6 +144,12 @@ struct WeekdayView: View {
         }
         .sheet(isPresented: Binding(get: { model.showsTagRequests }, set: { model.showsTagRequests = $0 })) {
             TagRequestsSheet()
+                .environment(model)
+        }
+        .fullScreenCover(isPresented: Binding(get: { model.compose.isPresented && model.isSharingLate },
+                                              set: { if !$0 { model.compose.dismiss() } }),
+                         onDismiss: { model.finishedSharingLate() }) {
+            ComposeFlow()
                 .environment(model)
         }
         .sheet(isPresented: $showSavedIntro) {
@@ -289,6 +297,11 @@ struct WeekdayView: View {
 
     private var actions: some View {
         VStack(spacing: 14) {
+            // Monday morning, for whoever missed Sunday.
+            if model.lateWeekIsEmpty, model.lateWeekStart != nil {
+                LateWeekNote { Task { await model.shareLateWeek() } }
+                    .transition(.opacity)
+            }
             // Tags from Sunday still waiting for a yes, answerable any day of the week.
             if !tagRequests.isEmpty {
                 TagRequestsNote(requests: tagRequests) { model.showsTagRequests = true }

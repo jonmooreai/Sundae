@@ -2,13 +2,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { server, friends, uploadPhoto } from './harness.mjs';
+import { roundupTitle, sundayRoundup } from '../src/worker.js';
 import { resetPushCache } from '../src/push.js';
 import { fromB64url } from '../src/crypto.js';
 
 const PHONE = (letter) => letter.repeat(64);
 
-/** A server with an APNs key of its own and a fake Apple that remembers every notification. */
-async function pushServer() {
+/** A server with an APNs key of its own and a fake Apple that remembers every notification.
+ * The "week is here" banner for a first share is left out unless `shares` asks for it, so the
+ * tests about likes, comments and tags hear only about those. */
+async function pushServer({ shares = false } = {}) {
   resetPushCache();
   const s = await server();
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
@@ -17,7 +20,8 @@ async function pushServer() {
   const sent = [];
   let answer = () => new Response('', { status: 200 });
   s.env.FETCH = async (url, init) => {
-    sent.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    const body = JSON.parse(init.body);
+    if (shares || body.kind !== 'friend_posted') sent.push({ url, headers: init.headers, body });
     return answer(url);
   };
   return { s, sent, publicKey: pair.publicKey, answer: (fn) => { answer = fn; } };
@@ -259,4 +263,87 @@ test('what goes to Apple is what Apple asks for', async () => {
   // The same provider token serves the next notification; Apple asks for a fresh one hourly, not per message.
   await s.call('POST', `v1/dumps/${week.id}/comments`, { token: maya.token, json: { body: 'Hi' } });
   assert.equal(sent[1].headers.authorization, message.headers.authorization);
+});
+
+test('the first friend to share on Sunday is one banner, and nobody hears about the ones after', async () => {
+  const { s, sent } = await pushServer({ shares: true });
+  const { jon, maya } = await friends(s);
+  const theo = await s.signUp('apple-theo', 'theo', 'Theo Park');
+  for (const who of [jon, maya]) {
+    await s.call('POST', `v1/users/${who.user.id}/follow`, { token: theo.token });
+    await s.call('POST', `v1/me/follow-requests/${theo.user.id}`, { token: who.token, json: { accept: true } });
+  }
+  await register(s, jon, PHONE('a'));
+  await register(s, maya, PHONE('b'));
+  await register(s, theo, PHONE('c'));
+  sent.length = 0;
+
+  await postWeek(s, jon);
+  assert.deepEqual(titles(sent), ["Jon's week is here", "Jon's week is here"]);
+  assert.deepEqual(sent.map(phoneOf).sort(), [PHONE('b'), PHONE('c')]);
+  assert.equal(sent[0].body.kind, 'friend_posted');
+  assert.equal(sent[0].body.aps.alert.body, 'The first of your friends to share this Sundae.');
+
+  // Jon changing his week says nothing more. Maya sharing tells Jon, whose first friend she is,
+  // and not Theo, who already heard about Jon.
+  sent.length = 0;
+  await postWeek(s, jon);
+  assert.equal(sent.length, 0);
+  await postWeek(s, maya);
+  assert.deepEqual(titles(sent), ["Maya's week is here"]);
+  assert.equal(phoneOf(sent[0]), PHONE('a'));
+});
+
+test('the switch for friends\' weeks keeps both banners away', async () => {
+  const { s, sent } = await pushServer({ shares: true });
+  const { jon, maya } = await friends(s);
+  const theo = await s.signUp('apple-theo', 'theo', 'Theo Park');
+  for (const who of [jon, maya]) {
+    await s.call('POST', `v1/users/${who.user.id}/follow`, { token: theo.token });
+    await s.call('POST', `v1/me/follow-requests/${theo.user.id}`, { token: who.token, json: { accept: true } });
+  }
+  await register(s, theo, PHONE('c'));
+  assert.equal((await s.call('PUT', 'v1/me/settings', { token: theo.token, json: { notify_friends_posted: false } })).status, 204);
+  assert.equal((await s.call('GET', 'v1/me/settings', { token: theo.token })).body.notify_friends_posted, false);
+  await postWeek(s, jon);
+  await postWeek(s, maya);
+  await sundayRoundup(s.env, new Date('2026-10-25T22:17:00Z'));
+  assert.equal(sent.length, 0);
+});
+
+test('at 6 pm on Sunday, wherever you are, a roundup names the friends who shared', async () => {
+  const { s, sent } = await pushServer({ shares: true });
+  const { jon, maya } = await friends(s);
+  const theo = await s.signUp('apple-theo', 'theo', 'Theo Park');
+  for (const who of [jon, maya]) {
+    await s.call('POST', `v1/users/${who.user.id}/follow`, { token: theo.token });
+    await s.call('POST', `v1/me/follow-requests/${theo.user.id}`, { token: who.token, json: { accept: true } });
+  }
+  await register(s, jon, PHONE('a'));
+  await register(s, theo, PHONE('c'));
+  await postWeek(s, jon);
+  await postWeek(s, maya);
+  sent.length = 0;
+
+  // 5:17 pm in New York: not yet.
+  await sundayRoundup(s.env, new Date('2026-10-25T21:17:00Z'));
+  assert.equal(sent.length, 0);
+  // 6:17 pm: Theo follows both and hears about both. Jon follows only Maya: one friend is the
+  // first banner's job, not a roundup's.
+  await sundayRoundup(s.env, new Date('2026-10-25T22:17:00Z'));
+  assert.deepEqual(titles(sent), ['Jon and Maya shared their weeks']);
+  assert.equal(phoneOf(sent[0]), PHONE('c'));
+  assert.equal(sent[0].body.kind, 'friends_roundup');
+  assert.equal(sent[0].body.aps.alert.body, "Come see how everyone's week went.");
+  // The next hour, nothing again.
+  sent.length = 0;
+  await sundayRoundup(s.env, new Date('2026-10-25T23:17:00Z'));
+  assert.equal(sent.length, 0);
+});
+
+test('a roundup names two, three, or two and the rest', () => {
+  const people = ['Maya Lin', 'Theo Park', 'Sam', 'Lee', 'Ana'].map((name) => ({ name, username: name.toLowerCase() }));
+  assert.equal(roundupTitle(people.slice(0, 2)), 'Maya and Theo shared their weeks');
+  assert.equal(roundupTitle(people.slice(0, 3)), 'Maya, Theo and Sam shared their weeks');
+  assert.equal(roundupTitle(people), 'Maya, Theo and 3 others shared their weeks');
 });

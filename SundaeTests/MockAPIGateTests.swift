@@ -56,6 +56,37 @@ struct MockAPIGateTests {
         #expect(feed.contains { $0.id == request.photo.dumpID })
     }
 
+    /// Monday morning, until noon: last week can still be shared, and says it came in late.
+    @Test func lastWeekCanBeSharedOnMondayMorning() async throws {
+        let monday = date(2026, 10, 26, hour: 9)
+        let api = try await signedInAPI(at: monday)
+        let lastWeek = date(2026, 10, 19, hour: 0)
+        let draft = DumpDraft(photos: [DraftPhoto(source: .placeholder(seed: 1), width: 100, height: 100)])
+        // The demo shared last week on time; take it away to stand in for someone who missed Sunday.
+        if let posted = try await api.myDump(weekStart: lastWeek) { try await api.deleteDump(id: posted.id) }
+        #expect(try await api.myDump(weekStart: lastWeek) == nil)
+        let late = try await api.saveDump(draft, weekStart: lastWeek)
+        #expect(late.postedLate)
+        #expect(late.weekStart == lastWeek)
+        await #expect(throws: SundaeError.sundayClosed) {
+            _ = try await api.saveDump(draft, weekStart: date(2026, 10, 26, hour: 0))
+        }
+
+        let afternoon = try await signedInAPI(at: date(2026, 10, 26, hour: 13))
+        await #expect(throws: SundaeError.sundayClosed) {
+            _ = try await afternoon.saveDump(draft, weekStart: lastWeek)
+        }
+    }
+
+    @Test func aBlockCanBeTakenBack() async throws {
+        let api = try await signedInAPI(at: date(2026, 10, 25))
+        #expect(try await api.blockedUsers().isEmpty)
+        try await api.block(userID: "u_maya")
+        #expect(try await api.blockedUsers().map(\.id) == ["u_maya"])
+        try await api.unblock(userID: "u_maya")
+        #expect(try await api.blockedUsers().isEmpty)
+    }
+
     @Test func feedOpensOnSunday() async throws {
         let api = try await signedInAPI(at: date(2026, 10, 25))
         let feed = try await api.feed(olderThan: nil, limit: 10)

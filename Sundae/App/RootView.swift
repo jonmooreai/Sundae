@@ -117,7 +117,7 @@ struct SundayShell: View {
             tab = requested
             model.requestedTab = nil
             // A tapped notification comes in front of the Sunday prompt, unless a post is under way.
-            if requested == .notifications, compose.isPresented, compose.entry == .prompt, compose.draft.isEmpty {
+            if requested == .notifications || requested == .feed, compose.isPresented, compose.entry == .prompt, compose.draft.isEmpty {
                 compose.dismiss()
             }
         }

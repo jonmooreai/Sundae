@@ -51,6 +51,7 @@ struct SettingsView: View {
                     RadioRow(title: "Public", detail: "Anyone can follow you.", isSelected: settings.isPublic) {
                         settings.isPublic = true
                     }
+                    SettingsLinkRow(title: "Blocked people") { BlockedPeopleList() }
                 } else if loadFailed {
                     SettingsActionRow(title: "Try again") { Task { await load() } }
                 } else {
@@ -86,6 +87,8 @@ struct SettingsView: View {
                     SettingsToggle(title: "Likes and comments", detail: "Replies and mentions too", isOn: $settings.notifyLikesAndComments)
                     SettingsToggle(title: "Follows", detail: "Requests, new followers, and a yes to yours", isOn: $settings.notifyFollowRequests)
                     SettingsToggle(title: "Approved tags", detail: "When someone says yes to your tag", isOn: $settings.notifyTagApproved)
+                    SettingsToggle(title: "Friends' weeks", detail: "The first friend to share, and everyone at 6 pm",
+                                   isOn: $settings.notifyFriendsPosted)
                     // A switch that is on but can't deliver says how to fix it.
                     if settings.wantsAnyNotification {
                         if notificationStatus == .notDetermined {

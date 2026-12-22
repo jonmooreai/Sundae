@@ -422,7 +422,7 @@ test('likes come back as names, and the week locks when Sunday ends', async () =
   await refresh(s, jon);
   await refresh(s, maya);
   const later = await s.call('GET', `v1/dumps/${dump.id}`, { token: maya.token });
-  assert.equal(later.body.locked_at, '2026-10-26T04:00:00.000Z', 'Monday midnight in New York');
+  assert.equal(later.body.locked_at, '2026-10-26T16:00:00.000Z', 'noon on Monday in New York');
   const up2 = await uploadPhoto(s, jon);
   const locked = await s.call('PUT', 'v1/me/dumps/2026-10-19', { token: jon.token, json: { caption: '', photos: [{ upload_id: up2 }] } });
   assert.equal(locked.body.error.code, 'dump_locked');
@@ -1048,4 +1048,64 @@ test('a database from before photo captions gets the column once, and starting a
   const again = await s.call('GET', 'v1/me');
   assert.equal(again.status, 401, 'requests still work');
   assert.equal(columns().filter((c) => c === 'caption').length, 1);
+});
+
+test('a week missed on Sunday can still be shared on Monday morning, until noon, and says so', async () => {
+  const s = await server();
+  const { jon, maya } = await friends(s);
+  // Maya shares on Sunday, as usual.
+  const onTime = await s.call('PUT', 'v1/me/dumps/2026-10-19', { token: maya.token, json: { caption: '', photos: [{ upload_id: await uploadPhoto(s, maya) }] } });
+  assert.equal(onTime.status, 200);
+  assert.equal(onTime.body.posted_late, false);
+
+  // 9 am on Monday in New York: Jon shares the week that just ended.
+  s.setNow(new Date('2026-10-26T13:00:00Z'));
+  await refresh(s, jon);
+  await refresh(s, maya);
+  assert.equal((await s.call('GET', 'v1/me/dumps/2026-10-19', { token: jon.token })).status, 404, 'his own week can be looked for any day');
+  const up = await uploadPhoto(s, jon);
+  const late = await s.call('PUT', 'v1/me/dumps/2026-10-19', { token: jon.token, json: { caption: 'A little late', photos: [{ upload_id: up }] } });
+  assert.equal(late.status, 200, JSON.stringify(late.body));
+  assert.equal(late.body.posted_late, true);
+  assert.equal(late.body.locked_at, null, 'still open until noon');
+  assert.equal((await s.call('GET', 'v1/me/dumps/2026-10-19', { token: jon.token })).body.id, late.body.id);
+  // Only that week: the new one waits for its Sunday, and the rest of the app stays closed.
+  const thisWeek = await s.call('PUT', 'v1/me/dumps/2026-10-26', { token: jon.token, json: { caption: '', photos: [{ upload_id: await uploadPhoto(s, jon) }] } });
+  assert.equal(thisWeek.body.error.code, 'sunday_closed');
+  assert.equal((await s.call('GET', 'v1/feed', { token: jon.token })).body.error.code, 'sunday_closed');
+
+  // 12:30 pm: closed.
+  s.setNow(new Date('2026-10-26T16:30:00Z'));
+  await refresh(s, jon);
+  const closed = await s.call('PUT', 'v1/me/dumps/2026-10-19', { token: jon.token, json: { caption: '', photos: [{ upload_id: up }] } });
+  assert.equal(closed.body.error.code, 'sunday_closed');
+
+  // The next Sunday, Maya's feed has it, marked as shared a little late.
+  s.setNow(NEXT_SUNDAY);
+  await refresh(s, maya);
+  const feed = (await s.call('GET', 'v1/feed', { token: maya.token })).body;
+  const jons = feed.find((d) => d.author.id === jon.user.id);
+  assert.equal(jons.posted_late, true);
+  assert.equal(jons.locked_at, '2026-10-26T16:00:00.000Z');
+  assert.equal(feed.find((d) => d.author.id === maya.user.id).posted_late, false);
+});
+
+test('a block can be taken back, from a list of everyone blocked', async () => {
+  const s = await server();
+  const { jon, maya } = await friends(s);
+  const theo = await s.signUp('apple-theo', 'theo', 'Theo');
+  assert.equal((await s.call('POST', `v1/users/${maya.user.id}/block`, { token: jon.token })).status, 204);
+  assert.equal((await s.call('POST', `v1/users/${theo.user.id}/block`, { token: jon.token })).status, 204);
+  assert.deepEqual((await s.call('GET', 'v1/me/blocked', { token: jon.token })).body.map((u) => u.username), ['maya', 'theo']);
+  assert.deepEqual((await s.call('GET', 'v1/me/blocked', { token: maya.token })).body, [], 'only the blocker sees it');
+  assert.equal((await s.call('GET', `v1/users/${jon.user.id}/profile`, { token: maya.token })).status, 404);
+
+  assert.equal((await s.call('DELETE', `v1/users/${maya.user.id}/block`, { token: jon.token })).status, 204);
+  assert.deepEqual((await s.call('GET', 'v1/me/blocked', { token: jon.token })).body.map((u) => u.username), ['theo']);
+  // They can find each other again; the follows the block removed stay removed.
+  const profile = await s.call('GET', `v1/users/${jon.user.id}/profile`, { token: maya.token });
+  assert.equal(profile.status, 200);
+  assert.equal(profile.body.relationship, 'none');
+  // Unblocking someone never blocked, or twice, is fine.
+  assert.equal((await s.call('DELETE', `v1/users/${maya.user.id}/block`, { token: jon.token })).status, 204);
 });
