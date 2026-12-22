@@ -368,6 +368,13 @@ class ScreenshotTests: XCTestCase {
         if settings.waitForExistence(timeout: 8) {
             settings.tap()
             snap(app, "09-settings", settle: 1.5)
+            let blocked = app.buttons["Blocked people"].firstMatch
+            if blocked.waitForExistence(timeout: 4) {
+                blocked.tap()
+                snap(app, "09-settings-blocked", settle: 1.5)
+                let back = app.navigationBars.buttons.element(boundBy: 0)
+                if back.waitForExistence(timeout: 3) { back.tap() }
+            }
             let done = app.buttons["Done"].firstMatch
             if done.waitForExistence(timeout: 3) { done.tap() }
         }

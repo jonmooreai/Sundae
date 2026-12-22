@@ -80,6 +80,10 @@ protocol SundaeAPI: Sendable {
     func suggestionsDone(weekStart: Date) async throws -> [SuggestionDone]
     func markSuggestionDone(id: String, on day: Date) async throws
     func block(userID: ID) async throws
+    /// Takes a block back. What the block removed (follows, tags, comments) stays removed.
+    func unblock(userID: ID) async throws
+    /// Everyone you have blocked, so any of them can be unblocked.
+    func blockedUsers() async throws -> [User]
     func report(_ report: Report) async throws
     /// This phone's push token, for tags, comments, likes and follows. `environment` is
     /// "sandbox" for a build Xcode installed and "production" otherwise (PushEnvironment).

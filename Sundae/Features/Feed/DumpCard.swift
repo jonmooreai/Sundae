@@ -11,6 +11,7 @@ struct DumpCard: View {
     @State private var page = 0
     @State private var reporting = false
     @State private var confirmDelete = false
+    @State private var confirmBlock: User?
     @State private var showPeople = false
     @State private var showComments = false
     @State private var focusComposer = false
@@ -86,6 +87,12 @@ struct DumpCard: View {
         .sheet(isPresented: $reporting) {
             ReportSheet(target: .dump, targetID: dump.id)
         }
+        .confirmsBlock($confirmBlock) { user in
+            Task {
+                try? await model.api.block(userID: user.id)
+                await model.feed.load(refresh: true)
+            }
+        }
         .confirmationDialog("Delete this week's post?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await model.deletePost(dump) } }
         } message: {
@@ -113,7 +120,7 @@ struct DumpCard: View {
                     AvatarView(user: dump.author, size: 36)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(dump.author.username).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(model.clock.rangeLabel(weekStart: dump.weekStart))
+                        Text(model.clock.rangeLabel(weekStart: dump.weekStart) + (dump.postedLate ? " · shared a little late" : ""))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -126,12 +133,7 @@ struct DumpCard: View {
             Menu {
                 if dump.author.id != model.currentUser?.id {
                     Button { reporting = true } label: { Label { Text("Report") } icon: { Glyph.flag.regular } }
-                    Button(role: .destructive) {
-                        Task {
-                            try? await model.api.block(userID: dump.author.id)
-                            await model.feed.load(refresh: true)
-                        }
-                    } label: {
+                    Button(role: .destructive) { confirmBlock = dump.author } label: {
                         Label { Text("Block \(dump.author.firstName)") } icon: { Glyph.block.regular }
                     }
                 } else {

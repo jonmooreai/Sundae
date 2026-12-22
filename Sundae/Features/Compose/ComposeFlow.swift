@@ -33,7 +33,7 @@ struct ComposeFlow: View {
         }
         .filmGrain()
         .task {
-            await compose.load(weekStart: model.currentWeekStart)
+            await compose.load(weekStart: model.composeWeekStart)
             library.refreshStatus()
         }
     }
@@ -246,7 +246,7 @@ struct SundayPromptStep: View {
     }
     private var compose: ComposeStore { model.compose }
     /// Photos kept with this week's saved ideas, ready to start the post.
-    private var savedPhotos: [SavedPhotoForPost] { model.savedIdeas.photosForPost(weekStart: model.currentWeekStart) }
+    private var savedPhotos: [SavedPhotoForPost] { model.savedIdeas.photosForPost(weekStart: model.composeWeekStart) }
     private var startsFromSaved: Bool { !compose.hasPosted && compose.draft.isEmpty && !savedPhotos.isEmpty }
 
     var body: some View {
@@ -384,7 +384,7 @@ struct SundayPromptStep: View {
     }
 
     private func notNow() {
-        compose.dismissPrompt(for: model.currentWeekStart)
+        compose.dismissPrompt(for: model.composeWeekStart)
         compose.dismiss()
     }
 
@@ -392,7 +392,7 @@ struct SundayPromptStep: View {
     /// Never asks here.
     private func loadPreviews() async {
         guard library.isAuthorized else { return }
-        library.loadAssets(from: model.currentWeekStart, to: model.clock.weekEnd(containing: model.currentWeekStart))
+        library.loadAssets(from: model.composeWeekStart, to: model.clock.weekEnd(containing: model.composeWeekStart))
         let saved = PhotoFinder.assets(savedPhotos.map(\.assetID))
         let fromSaved = savedPhotos.compactMap { saved[$0.assetID] }
         let picks = fromSaved.isEmpty ? Array(library.assets.suffix(3)) : Array(fromSaved.prefix(3))
@@ -425,8 +425,10 @@ struct PostedStep: View {
                 .font(Theme.display(36))
                 .multilineTextAlignment(.center)
             Text(compose.queuedOffline
-                 ? "It'll go out the moment you're connected again, as long as it's still Sundae."
-                 : "You can make changes until midnight. Friends you tagged will get a little note to say yes.")
+                 ? (model.isSharingLate ? "It'll go out the moment you're connected again, as long as it's before noon."
+                                        : "It'll go out the moment you're connected again, as long as it's still Sundae.")
+                 : (model.isSharingLate ? "Friends will see it next Sundae, with a little note that it came in late. Friends you tagged will get a note to say yes."
+                                        : "You can make changes until midnight. Friends you tagged will get a little note to say yes."))
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -435,9 +437,13 @@ struct PostedStep: View {
                 .padding(.top, 8)
             Spacer()
             VStack(spacing: 18) {
-                PrimaryButton(title: "See the feed") {
-                    compose.dismiss()
-                    model.requestedTab = .feed
+                if model.isSharingLate {
+                    PrimaryButton(title: "All done") { compose.dismiss() }
+                } else {
+                    PrimaryButton(title: "See the feed") {
+                        compose.dismiss()
+                        model.requestedTab = .feed
+                    }
                 }
                 Button("Edit") {
                     compose.entry = .arrange

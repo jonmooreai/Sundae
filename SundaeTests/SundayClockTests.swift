@@ -32,6 +32,15 @@ struct SundayClockTests {
         #expect(c.weekStart() == date(2026, 10, 26, hour: 0))
     }
 
+    /// Monday before noon belongs to the week that just ended too, for whoever missed Sunday.
+    @Test func mondayMorningCanStillShareLastWeek() {
+        #expect(clock(at: date(2026, 10, 26, hour: 0)).lateWeekStart() == date(2026, 10, 19, hour: 0))
+        #expect(clock(at: date(2026, 10, 26, hour: 11)).lateWeekStart() == date(2026, 10, 19, hour: 0))
+        #expect(clock(at: date(2026, 10, 26, hour: 12)).lateWeekStart() == nil, "noon closes it")
+        #expect(clock(at: date(2026, 10, 25, hour: 9)).lateWeekStart() == nil, "Sunday is the week itself")
+        #expect(clock(at: date(2026, 10, 27, hour: 9)).lateWeekStart() == nil)
+    }
+
     @Test func daysUntilSunday() {
         #expect(clock(at: date(2026, 10, 19)).daysUntilSunday() == 6)
         #expect(clock(at: date(2026, 10, 21)).daysUntilSunday() == 4)

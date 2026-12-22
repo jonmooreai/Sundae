@@ -39,6 +39,7 @@ struct ProfileView: View {
     @State private var showEdit = false
     @State private var reporting = false
     @State private var confirmUnfollow = false
+    @State private var confirmBlock: User?
 
     private var isOwn: Bool { userID == model.currentUser?.id }
 
@@ -98,6 +99,12 @@ struct ProfileView: View {
                  ? "Their weeks leave your feed. You can follow again any time."
                  : "Their weeks leave your feed. Their account is private, so following again is a new request.")
         }
+        .confirmsBlock($confirmBlock) { user in
+            Task {
+                try? await model.api.block(userID: user.id)
+                await load()
+            }
+        }
         .task(id: userID) { await load() }
         .refreshable { await load() }
         // Someone removed, followed or unfollowed from a list opened here: the counts follow.
@@ -114,12 +121,7 @@ struct ProfileView: View {
         } else if let profile {
             ChromeMenu {
                 Button { reporting = true } label: { Label { Text("Report") } icon: { Glyph.flag.regular } }
-                Button(role: .destructive) {
-                    Task {
-                        try? await model.api.block(userID: userID)
-                        await load()
-                    }
-                } label: {
+                Button(role: .destructive) { confirmBlock = profile.user } label: {
                     Label { Text("Block \(profile.user.firstName)") } icon: { Glyph.block.regular }
                 }
             }

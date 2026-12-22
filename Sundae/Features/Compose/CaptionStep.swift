@@ -139,10 +139,10 @@ struct CaptionStep: View {
 
     private func post() async {
         captionFocused = false
-        if let dump = await compose.save(weekStart: model.currentWeekStart) {
+        if let dump = await compose.save(weekStart: model.composeWeekStart) {
             model.feed.insertOwn(dump)
-            model.shared.postedWeekStart = model.currentWeekStart
-            model.shared.setPostedAssetIDs(compose.postedAssetIDs, weekStart: model.currentWeekStart)
+            model.shared.postedWeekStart = model.composeWeekStart
+            model.shared.setPostedAssetIDs(compose.postedAssetIDs, weekStart: model.composeWeekStart)
             model.scheduleReminders()
             WidgetCenter.shared.reloadAllTimelines()
             path.append(.posted)

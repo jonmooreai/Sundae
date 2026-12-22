@@ -21,7 +21,8 @@
     // "closed" once everyone invited has an account: nobody new can sign up, everyone else can sign in.
     "SIGNUPS": "open"
   },
-  // Clears photos that were uploaded but never posted, once a day.
-  "triggers": { "crons": ["17 9 * * *"] },
+  // Every hour: the Sunday 6 pm roundup wherever it is 6 pm, and once a day (at 9 UTC) the
+  // cleanup of photos that were uploaded but never posted.
+  "triggers": { "crons": ["17 * * * *"] },
   "observability": { "enabled": false }
 }

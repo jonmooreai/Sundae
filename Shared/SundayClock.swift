@@ -43,6 +43,14 @@ public struct SundayClock: Sendable {
         return calendar.date(byAdding: .day, value: 7, to: start) ?? start
     }
 
+    /// On a Monday morning before noon, the week that ended at midnight: whoever missed Sunday
+    /// can still share it until noon. Nil at any other time. The server keeps the same rule.
+    public func lateWeekStart(at date: Date? = nil) -> Date? {
+        let d = date ?? now()
+        guard calendar.component(.weekday, from: d) == 2, calendar.component(.hour, from: d) < 12 else { return nil }
+        return calendar.date(byAdding: .day, value: -7, to: weekStart(containing: d))
+    }
+
     /// 0 on Sunday, otherwise the number of days until the coming Sunday.
     public func daysUntilSunday(from date: Date? = nil) -> Int {
         let weekday = calendar.component(.weekday, from: date ?? now())

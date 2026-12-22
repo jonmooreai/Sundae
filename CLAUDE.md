@@ -9,7 +9,12 @@ changing the server.
 - **Always ship.** Once CI is green on the work branch, ship it to TestFlight without asking:
   `git fetch origin testflight`, then push a `git commit-tree "HEAD^{tree}" -p origin/testflight`
   commit to `refs/heads/testflight`, check that run, and say which build number to install.
-  Server deploys (moving `main`) and writes to the live database still need a yes each time.
+  The server ships the same way, without asking: once `npm test` passes in `server/api`,
+  fast-forward `main` to the work branch. Workers Builds watches only `server/api` and
+  `wrangler.jsonc`, so when the newest commits are app-only or marked `[skip ci]`, move `main`
+  to the last server commit first. Then check the `Workers Builds: sundae-api` check run on
+  that commit and say whether it went live. Writes to the live database still need a yes each
+  time.
 - **Commits** are authored as `jonmooreai <118233078+jonmooreai@users.noreply.github.com>`, with
   no Co-Authored-By, Claude or session trailers and no model names. Never put a personal email
   address in the repository.

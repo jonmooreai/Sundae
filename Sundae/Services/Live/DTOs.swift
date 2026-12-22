@@ -123,12 +123,13 @@ enum DTO {
         let likedByMe: Bool
         let commentCount: Int
         let isAuthorsFirst: Bool?
+        let postedLate: Bool?
 
         var model: Sundae.Dump {
             Sundae.Dump(id: id, author: author.model, weekStart: DTO.weekDate(weekStart), caption: caption ?? "",
                         createdAt: createdAt, lockedAt: lockedAt, photos: photos.map(\.model).sorted { $0.order < $1.order },
                         commentsEnabled: commentsEnabled, likedBy: likedBy.map(\.model), likedByMe: likedByMe,
-                        commentCount: commentCount, isAuthorsFirst: isAuthorsFirst)
+                        commentCount: commentCount, isAuthorsFirst: isAuthorsFirst, postedLate: postedLate ?? false)
         }
     }
 
@@ -301,12 +302,15 @@ enum DTO {
         var notifyFollowRequests: Bool
         var notifyLikesAndComments: Bool
         var notifyTagApproved: Bool
+        /// Missing from a server older than this switch, where it is on.
+        var notifyFriendsPosted: Bool?
 
         var model: AccountSettings {
             AccountSettings(isPublic: isPublic, autoApproveUserIDs: autoApproveUserIds, commentsEnabled: commentsEnabled,
                             hideChallenges: hideChallenges, notifySundayReminder: notifySundayReminder,
                             notifyLastCall: notifyLastCall, notifyTags: notifyTags, notifyFollowRequests: notifyFollowRequests,
-                            notifyLikesAndComments: notifyLikesAndComments, notifyTagApproved: notifyTagApproved)
+                            notifyLikesAndComments: notifyLikesAndComments, notifyTagApproved: notifyTagApproved,
+                            notifyFriendsPosted: notifyFriendsPosted ?? true)
         }
     }
 
@@ -342,6 +346,7 @@ enum DTO {
         var notifyFollowRequests: Bool?
         var notifyLikesAndComments: Bool?
         var notifyTagApproved: Bool?
+        var notifyFriendsPosted: Bool?
 
         init(_ p: AccountSettingsPatch) {
             isPublic = p.isPublic
@@ -354,6 +359,7 @@ enum DTO {
             notifyFollowRequests = p.notifyFollowRequests
             notifyLikesAndComments = p.notifyLikesAndComments
             notifyTagApproved = p.notifyTagApproved
+            notifyFriendsPosted = p.notifyFriendsPosted
         }
     }
 

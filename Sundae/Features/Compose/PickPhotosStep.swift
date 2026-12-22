@@ -27,7 +27,7 @@ struct PickPhotosStep: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FlowHeader(title: "Pick your photos", subtitle: model.clock.rangeLabel(weekStart: model.currentWeekStart),
+            FlowHeader(title: "Pick your photos", subtitle: model.clock.rangeLabel(weekStart: model.composeWeekStart),
                        isRoot: path.isEmpty, onClose: { compose.dismiss() }) { EmptyView() }
             if library.isAuthorized {
                 ChipPicker(options: [(Scope.week, "This week"), (Scope.all, "All photos")], selection: $scope)
@@ -224,7 +224,7 @@ struct PickPhotosStep: View {
         guard library.isAuthorized else { return }
         switch scope {
         case .week:
-            library.loadAssets(from: model.currentWeekStart, to: model.clock.weekEnd(containing: model.currentWeekStart))
+            library.loadAssets(from: model.composeWeekStart, to: model.clock.weekEnd(containing: model.composeWeekStart))
         case .all:
             library.loadAllAssets()
         }
