@@ -400,6 +400,56 @@ class ScreenshotTests: XCTestCase {
         snap(app, "05-search", settle: 4)
     }
 
+    /// The admin's walk-through from Settings: onboarding from the start over the demo account,
+    /// through to the friends to follow, then closed. Pictures of whatever it reaches.
+    func testOnboardingWalkThrough() {
+        let app = launch(day: "sunday")
+        let later = app.buttons["Show me the feed first"].firstMatch
+        if later.waitForExistence(timeout: 60) { later.tap() }
+        tab(app, "Profile")
+        let settings = app.descendants(matching: .any)["profile-settings"].firstMatch
+        guard settings.waitForExistence(timeout: 10) else { return snap(app, "10-walkthrough-missing", settle: 0) }
+        settings.tap()
+        let row = app.buttons["admin-onboarding"].firstMatch
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
+        guard row.exists && row.isHittable else { return snap(app, "10-walkthrough-missing", settle: 0) }
+        row.tap()
+
+        let film = app.descendants(matching: .any)["A felt ice cream sundae, built scoop by scoop, with a cherry on top"].firstMatch
+        if film.waitForExistence(timeout: 10) { app.tap() }
+        let begin = app.buttons["Begin"].firstMatch
+        if begin.waitForExistence(timeout: 15) { begin.tap() }
+        let start = app.buttons["Get started"].firstMatch
+        guard start.waitForExistence(timeout: 8) else { return snap(app, "10-walkthrough-missing", settle: 0) }
+        start.tap()
+
+        // Each step's heading, then the button that moves on.
+        let steps: [(heading: String, button: String, shot: String?)] = [
+            ("Sign in", "Continue", "10-walkthrough-signin"),
+            ("Who are you?", "Continue", "10-walkthrough-profile"),
+            ("Ideas near you?", "Not now", nil),
+            ("Sundae reminders?", "Not now", nil),
+            ("On your Home Screen", "Continue", nil),
+        ]
+        for step in steps {
+            guard app.staticTexts[step.heading].firstMatch.waitForExistence(timeout: 8) else {
+                return snap(app, "10-walkthrough-missing", settle: 0)
+            }
+            if let shot = step.shot { snap(app, shot, settle: 1) }
+            let next = app.buttons[step.button].firstMatch
+            for _ in 0..<4 where !(next.exists && next.isHittable) { app.swipeUp() }
+            guard next.exists else { return snap(app, "10-walkthrough-missing", settle: 0) }
+            next.tap()
+        }
+        guard app.staticTexts["Bring your group"].firstMatch.waitForExistence(timeout: 8) else {
+            return snap(app, "10-walkthrough-missing", settle: 0)
+        }
+        snap(app, "10-walkthrough-friends", settle: 3)
+        let close = app.buttons["Close the walk-through"].firstMatch
+        if close.waitForExistence(timeout: 3) { close.tap() }
+        snap(app, "10-walkthrough-closed", settle: 2)
+    }
+
     func testSundayDark() {
         let app = launch(day: "sunday", appearance: "dark")
         let later = app.buttons["Show me the feed first"].firstMatch

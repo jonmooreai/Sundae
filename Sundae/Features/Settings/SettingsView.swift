@@ -117,8 +117,8 @@ struct SettingsView: View {
             if model.canChangeDay {
                 SettingsGroup(title: model.isUsingMock ? "Demo" : "Admin",
                               footer: model.isUsingMock
-                                ? "Built-in demo data. Move the clock to see Sundae any day."
-                                : "Only you see this. Sundae opens for you any day; everyone else waits for Sundae. Holiday dresses the week up as Valentine's Day, Halloween or Christmas; Birthday week brings out the birthday sundae.") {
+                                ? "Built-in demo data. Move the clock to see Sundae any day. Walk through onboarding to see the first steps again."
+                                : "Only you see this. Sundae opens for you any day; everyone else waits for Sundae. Holiday dresses the week up as Valentine's Day, Halloween or Christmas; Birthday week brings out the birthday sundae. Walk through onboarding shows the first steps as someone new sees them; nothing changes on your account unless you follow someone at the end.") {
                     SegmentedChoice(options: DebugDay.allCases.map { ($0, $0.shortLabel) },
                                     selection: Binding(get: { model.debugDay }, set: { model.setDebugDay($0) }))
                         // As tall as every other row.
@@ -130,6 +130,15 @@ struct SettingsView: View {
                                    isOn: Binding(get: { model.birthdayWeekPreview }, set: { model.birthdayWeekPreview = $0 }))
                     SettingsToggle(title: "Always open on the post screen",
                                    isOn: Binding(get: { model.compose.alwaysShowPrompt }, set: { model.compose.alwaysShowPrompt = $0 }))
+                    SettingsActionRow(title: "Walk through onboarding") {
+                        // Settings closes first, then onboarding opens from the start.
+                        dismiss()
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(400))
+                            model.previewOnboarding()
+                        }
+                    }
+                    .accessibilityIdentifier("admin-onboarding")
                 }
             }
 
