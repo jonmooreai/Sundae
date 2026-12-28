@@ -29,8 +29,8 @@ struct PhotoCarousel: View {
     /// The photo whose six reactions are open, if any.
     @State private var reactingTo: ID?
     @State private var reactors: Photo?
-    /// A finger held on a Live Photo, which plays it.
-    @GestureState private var livePressed = false
+    /// Goes up by one when VoiceOver asks the showing Live Photo to play again.
+    @State private var liveReplay = 0
     @State private var screenFrame = ScreenFrame()
     /// Where an iPhone Duo's crease crosses the photos when the phone is part open, in the
     /// carousel's own space. The photo stays put (Apple asks for small adjustments, not
@@ -116,8 +116,6 @@ struct PhotoCarousel: View {
     private func page(_ photo: Photo, at offset: Int) -> some View {
         face(photo, at: offset)
             .contentShape(Rectangle())
-            // Pressing a Live Photo plays it; a tap or a swipe still does what it always does.
-            .simultaneousGesture(livePress, including: photo.video?.isLive == true ? .all : .subviews)
             .pinchToZoom(photo.source, frame: { screenFrame.rect }, cornerRadius: cornerRadius,
                          zoom: zoom, reduceMotion: reduceMotion)
             // Declared first so two quick taps read as one double tap, not two singles.
@@ -131,6 +129,11 @@ struct PhotoCarousel: View {
             .accessibilityAction { if let onTap { onTap(offset) } else { toggleTags() } }
             .accessibilityAction(named: "Show tagged friends") { toggleTags() }
             .accessibilityActions {
+                if photo.video?.isLive == true {
+                    Button("Play Live Photo") { liveReplay += 1 }
+                }
+            }
+            .accessibilityActions {
                 if onReact != nil {
                     ForEach(PhotoReaction.choices, id: \.self) { emoji in
                         Button(photo.reaction(of: me) == emoji ? "Take back \(emoji)" : "React \(emoji)") { choose(emoji, on: photo) }
@@ -142,21 +145,13 @@ struct PhotoCarousel: View {
             }
     }
 
-    private var livePress: some Gesture {
-        LongPressGesture(minimumDuration: 0.2)
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .updating($livePressed) { value, state, _ in
-                if case .second(true, _) = value { state = true }
-            }
-    }
-
     /// The photo, its movement, its caption and its tags.
     private func face(_ photo: Photo, at offset: Int) -> some View {
         ZStack(alignment: .bottomLeading) {
             PhotoView(source: photo.source, contentMode: .fit)
                 .overlay {
                     if let video = photo.video {
-                        PhotoMotion(video: video, isCurrent: index == offset, pressed: livePressed && index == offset)
+                        PhotoMotion(video: video, isCurrent: index == offset, replay: liveReplay)
                     }
                 }
             if !photo.visibleTags.isEmpty {
@@ -250,7 +245,7 @@ struct PhotoCarousel: View {
     private func accessibilityLabel(for photo: Photo, position: Int) -> String {
         var parts: [String] = ["Photo \(position + 1) of \(photos.count)"]
         if let video = photo.video {
-            parts.append(video.isLive ? "Live Photo, press and hold to play" : "Clip, \(Int(video.seconds.rounded())) seconds")
+            parts.append(video.isLive ? "Live Photo" : "Clip, \(Int(video.seconds.rounded())) seconds")
         }
         if let caption = photo.caption, !caption.isEmpty { parts.append(caption) }
         if let alt = photo.altText, !alt.isEmpty { parts.append(alt) }

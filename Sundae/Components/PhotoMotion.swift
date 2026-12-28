@@ -4,27 +4,40 @@ import UIKit
 
 /// A photo's movement, over its first frame. A clip plays by itself, looping and without sound,
 /// while its page is on screen (or waits for a tap on play, when the phone is set not to play
-/// videos by themselves), and the speaker turns its sound on. A Live Photo plays once, with its
-/// sound, while it's pressed.
+/// videos by themselves), and the speaker turns its sound on, for every clip after it too. A
+/// Live Photo moves once, quietly, as it comes into view, the way Photos does, and a tap on LIVE
+/// plays it again with its sound (unless the phone is on silent). Nothing here listens to the
+/// photo itself, so a tap on it and a swipe across it do just what they do on any photo.
 struct PhotoMotion: View {
     let video: PhotoVideo
     /// Its page is the one showing.
     let isCurrent: Bool
-    /// A finger is held on a Live Photo.
-    var pressed = false
+    /// Goes up by one to play a Live Photo again, for VoiceOver's "Play Live Photo".
+    var replay = 0
 
     @State private var player: AVPlayer?
     @State private var looper: AVPlayerLooper?
-    @State private var muted = true
     @State private var onScreen = true
     @State private var playing = false
     /// Played with a tap where videos don't start by themselves.
     @State private var started = false
+    /// A Live Photo's one run through, and whether it has its sound.
+    @State private var liveRun = false
+    @State private var liveSound = false
+    /// Counts runs, so starting one again restarts the wait for its end.
+    @State private var liveRuns = 0
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var sound: ClipSound { .shared }
+    private var muted: Bool { !sound.isOn }
+
+    /// Its page is showing, at least half on screen, with the app open.
+    private var inView: Bool { isCurrent && onScreen && scenePhase == .active }
 
     private var shouldPlay: Bool {
-        guard isCurrent, onScreen, scenePhase == .active else { return false }
-        return video.isLive ? pressed : (UIAccessibility.isVideoAutoplayEnabled || started)
+        guard inView else { return false }
+        return video.isLive ? liveRun : (UIAccessibility.isVideoAutoplayEnabled || started)
     }
 
     var body: some View {
@@ -39,7 +52,13 @@ struct PhotoMotion: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .topLeading) {
             if video.isLive {
-                LiveBadge().padding(10)
+                Button { playLive(withSound: true) } label: {
+                    LiveBadge(isPlaying: playing)
+                        .padding(10)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Play Live Photo")
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -55,8 +74,7 @@ struct PhotoMotion: View {
                     .accessibilityHidden(true)
             } else if !video.isLive {
                 Button {
-                    muted.toggle()
-                    player?.isMuted = muted
+                    sound.toggle()
                     Haptics.light()
                 } label: {
                     Icon(muted ? Glyph.soundOff : Glyph.soundOn, weight: .bold, size: 15)
@@ -93,6 +111,29 @@ struct PhotoMotion: View {
         .onChange(of: shouldPlay, initial: true) { _, play in
             play ? start() : stop()
         }
+        // A Live Photo moves once as it comes into view, unless the phone asks for less motion
+        // or for videos not to play by themselves.
+        .onChange(of: inView, initial: true) { _, here in
+            guard video.isLive else { return }
+            if here, !reduceMotion, UIAccessibility.isVideoAutoplayEnabled {
+                playLive(withSound: false)
+            } else if !here {
+                liveRun = false
+            }
+        }
+        .onChange(of: replay) { _, _ in
+            if video.isLive, isCurrent { playLive(withSound: true) }
+        }
+        // The run ends when the movement does; a new run starts the wait again.
+        .task(id: liveRuns) {
+            guard video.isLive, liveRun else { return }
+            try? await Task.sleep(for: .seconds(min(max(video.seconds, 1), PhotoVideo.maxLiveSeconds) + 0.15))
+            if !Task.isCancelled { liveRun = false }
+        }
+        .onChange(of: sound.isOn) { _, on in
+            guard !video.isLive else { return }
+            player?.isMuted = !on
+        }
         .onDisappear {
             stop()
             player = nil
@@ -100,9 +141,21 @@ struct PhotoMotion: View {
         }
     }
 
+    private func playLive(withSound: Bool) {
+        liveSound = withSound
+        liveRuns += 1
+        if liveRun {
+            // Already moving: start it again from the top.
+            player?.seek(to: .zero)
+            player?.isMuted = !withSound
+            player?.play()
+        } else {
+            liveRun = true
+        }
+    }
+
     private func start() {
-        // Alongside whatever else is playing, and quiet when the phone is set to silent.
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        ClipSound.prepareSession(soundOn: sound.isOn)
         if player == nil {
             let item = AVPlayerItem(url: video.url)
             if video.isLive {
@@ -115,7 +168,7 @@ struct PhotoMotion: View {
         }
         guard let player else { return }
         player.preventsDisplaySleepDuringVideoPlayback = false
-        player.isMuted = video.isLive ? false : muted
+        player.isMuted = video.isLive ? !liveSound : muted
         if video.isLive { player.seek(to: .zero) }
         player.play()
         withAnimation(.easeOut(duration: 0.2)) { playing = true }
@@ -128,8 +181,37 @@ struct PhotoMotion: View {
     }
 }
 
-/// "LIVE", where a Live Photo's movement waits to be pressed.
+/// Whether clips play with sound: off to begin with, and once turned on, on for every clip until
+/// the app closes, as people expect from other apps.
+@MainActor
+@Observable
+final class ClipSound {
+    static let shared = ClipSound()
+    private(set) var isOn = false
+
+    func toggle() {
+        isOn.toggle()
+        Self.prepareSession(soundOn: isOn)
+    }
+
+    /// With sound asked for, a clip plays even with the phone on silent, since a tap on the
+    /// speaker means it. Otherwise clips sit quietly alongside whatever else is playing, and
+    /// follow the silent switch.
+    static func prepareSession(soundOn: Bool) {
+        let session = AVAudioSession.sharedInstance()
+        if soundOn {
+            try? session.setCategory(.playback, mode: .moviePlayback)
+            try? session.setActive(true)
+        } else {
+            try? session.setCategory(.ambient, options: [.mixWithOthers])
+        }
+    }
+}
+
+/// "LIVE", in the corner of a Live Photo; a tap on it plays the movement again.
 struct LiveBadge: View {
+    var isPlaying = false
+
     var body: some View {
         Text("LIVE")
             .font(.caption2.weight(.bold))
@@ -137,8 +219,8 @@ struct LiveBadge: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 7)
             .frame(height: 20)
-            .background(Color.black.opacity(0.5), in: Capsule())
-            .accessibilityLabel("Live Photo. Press and hold to play.")
+            .background(Color.black.opacity(isPlaying ? 0.7 : 0.5), in: Capsule())
+            .animation(.easeOut(duration: 0.2), value: isPlaying)
     }
 }
 
@@ -152,6 +234,9 @@ private struct PlayerLayer: UIViewRepresentable {
         view.playerLayer.player = player
         view.isUserInteractionEnabled = false
         view.backgroundColor = .clear
+        // Not something to find or touch: the photo's page around it is.
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
         return view
     }
 
