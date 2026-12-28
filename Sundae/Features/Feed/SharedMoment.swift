@@ -96,8 +96,20 @@ struct SharedMomentCard: View {
     let me: ID?
     let open: (SharedMoment.Shot) -> Void
 
+    /// The width inside the card, measured. The card's width never depends on the photos, so
+    /// this settles in one pass.
+    @State private var stripWidth: CGFloat = 0
+
     /// More photos than three across can hold.
     private var moreThanFit: Bool { moment.shots.count > 3 }
+
+    /// Three across fill the card; with more, a little of the fourth shows, to say there are
+    /// more to swipe to.
+    private var tile: CGFloat {
+        guard stripWidth > 0 else { return 100 }
+        let across: CGFloat = moreThanFit ? 3.4 : 3
+        return max(64, ((stripWidth - 8 * (across.rounded(.up) - 1)) / across).rounded(.down))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -114,14 +126,13 @@ struct SharedMomentCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            // Three across fill the card; with more, a little of the fourth shows, to say there
-            // are more to swipe to. Nothing runs past the card's edge.
+            // Nothing runs past the card's edge.
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(moment.shots) { shot in
                         Button { open(shot) } label: {
                             Color.clear
-                                .aspectRatio(1, contentMode: .fit)
+                                .frame(width: tile, height: tile)
                                 .overlay { PhotoView(source: shot.photo.source) }
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -135,12 +146,13 @@ struct SharedMomentCard: View {
                                 }
                         }
                         .buttonStyle(.plain)
-                        .containerRelativeFrame(.horizontal, count: moreThanFit ? 7 : 3, span: moreThanFit ? 2 : 1, spacing: 8)
                         .accessibilityLabel(shot.author.id == me ? "Your photo" : "Photo from \(shot.author.displayName)")
                     }
                 }
             }
             .scrollDisabled(!moreThanFit)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth = $0 }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: 14)
