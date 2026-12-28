@@ -450,6 +450,42 @@ class ScreenshotTests: XCTestCase {
         snap(app, "10-walkthrough-closed", settle: 2)
     }
 
+    /// The feed's "We were all there" card, whole, and a post whose first photo is a Live Photo
+    /// still swiping to its next photo: holding plays it, a swipe moves on.
+    func testFeedTogetherAndLivePhotos() {
+        let app = launch(day: "sunday")
+        let later = app.buttons["Show me the feed first"].firstMatch
+        if later.waitForExistence(timeout: 60) { later.tap() }
+
+        let together = app.descendants(matching: .any)["shared-moment"].firstMatch
+        if together.waitForExistence(timeout: 10) {
+            for _ in 0..<4 where together.frame.maxY > app.frame.maxY - 120 { app.swipeUp(velocity: .slow) }
+            snap(app, "02-feed-together", settle: 1.5)
+        }
+
+        let live = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'post-photo' AND label CONTAINS 'Live Photo'"))
+        var first: XCUIElement?
+        for _ in 0..<10 {
+            first = (0..<live.count).map { live.element(boundBy: $0) }.first { $0.isHittable }
+            if first != nil { break }
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        guard let first else { return XCTFail("no Live Photo in the demo feed") }
+        snap(app, "02-feed-live", settle: 1)
+        first.swipeLeft()
+        let second = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'post-photo' AND label BEGINSWITH 'Photo 2 of'"))
+        var moved = false
+        for _ in 0..<6 where !moved {
+            Thread.sleep(forTimeInterval: 0.5)
+            moved = (0..<second.count).contains { second.element(boundBy: $0).isHittable }
+        }
+        snap(app, "02-feed-live-swiped", settle: 0.5)
+        XCTAssertTrue(moved, "a swipe on a Live Photo goes on to the next photo")
+    }
+
     func testSundayDark() {
         let app = launch(day: "sunday", appearance: "dark")
         let later = app.buttons["Show me the feed first"].firstMatch

@@ -4,8 +4,8 @@ import UIKit
 
 /// A photo's movement, over its first frame. A clip plays by itself, looping and without sound,
 /// while its page is on screen (or waits for a tap on play, when the phone is set not to play
-/// videos by themselves), and the speaker turns its sound on. A Live Photo plays once, with its
-/// sound, while it's pressed.
+/// videos by themselves), and the speaker turns its sound on, for every clip after it too. A
+/// Live Photo plays once while it's pressed, with its sound unless the phone is on silent.
 struct PhotoMotion: View {
     let video: PhotoVideo
     /// Its page is the one showing.
@@ -15,12 +15,14 @@ struct PhotoMotion: View {
 
     @State private var player: AVPlayer?
     @State private var looper: AVPlayerLooper?
-    @State private var muted = true
     @State private var onScreen = true
     @State private var playing = false
     /// Played with a tap where videos don't start by themselves.
     @State private var started = false
     @Environment(\.scenePhase) private var scenePhase
+
+    private var sound: ClipSound { .shared }
+    private var muted: Bool { !sound.isOn }
 
     private var shouldPlay: Bool {
         guard isCurrent, onScreen, scenePhase == .active else { return false }
@@ -55,8 +57,7 @@ struct PhotoMotion: View {
                     .accessibilityHidden(true)
             } else if !video.isLive {
                 Button {
-                    muted.toggle()
-                    player?.isMuted = muted
+                    sound.toggle()
                     Haptics.light()
                 } label: {
                     Icon(muted ? Glyph.soundOff : Glyph.soundOn, weight: .bold, size: 15)
@@ -93,6 +94,10 @@ struct PhotoMotion: View {
         .onChange(of: shouldPlay, initial: true) { _, play in
             play ? start() : stop()
         }
+        .onChange(of: sound.isOn) { _, on in
+            guard !video.isLive else { return }
+            player?.isMuted = !on
+        }
         .onDisappear {
             stop()
             player = nil
@@ -101,8 +106,7 @@ struct PhotoMotion: View {
     }
 
     private func start() {
-        // Alongside whatever else is playing, and quiet when the phone is set to silent.
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        ClipSound.prepareSession(soundOn: sound.isOn)
         if player == nil {
             let item = AVPlayerItem(url: video.url)
             if video.isLive {
@@ -125,6 +129,61 @@ struct PhotoMotion: View {
         player?.pause()
         withAnimation(.easeOut(duration: 0.2)) { playing = false }
         if !video.isLive { started = false }
+    }
+}
+
+/// Whether clips play with sound: off to begin with, and once turned on, on for every clip until
+/// the app closes, as people expect from other apps.
+@MainActor
+@Observable
+final class ClipSound {
+    static let shared = ClipSound()
+    private(set) var isOn = false
+
+    func toggle() {
+        isOn.toggle()
+        Self.prepareSession(soundOn: isOn)
+    }
+
+    /// With sound asked for, a clip plays even with the phone on silent, since a tap on the
+    /// speaker means it. Otherwise clips sit quietly alongside whatever else is playing, and
+    /// follow the silent switch.
+    static func prepareSession(soundOn: Bool) {
+        let session = AVAudioSession.sharedInstance()
+        if soundOn {
+            try? session.setCategory(.playback, mode: .moviePlayback)
+            try? session.setActive(true)
+        } else {
+            try? session.setCategory(.ambient, options: [.mixWithOthers])
+        }
+    }
+}
+
+/// A finger held on a Live Photo. UIKit's own long press rather than SwiftUI's long press and
+/// drag: it only begins once the finger has stayed still a moment, so a swipe that starts on
+/// the photo still pages to the next one, and the swipe never waits on it.
+struct LivePress: UIGestureRecognizerRepresentable {
+    var isEnabled: Bool
+    let changed: (Bool) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let press = UILongPressGestureRecognizer()
+        press.minimumPressDuration = 0.25
+        press.allowableMovement = 12
+        press.isEnabled = isEnabled
+        return press
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        recognizer.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began: changed(true)
+        case .ended, .cancelled, .failed: changed(false)
+        default: break
+        }
     }
 }
 

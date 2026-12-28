@@ -96,6 +96,9 @@ struct SharedMomentCard: View {
     let me: ID?
     let open: (SharedMoment.Shot) -> Void
 
+    /// More photos than three across can hold.
+    private var moreThanFit: Bool { moment.shots.count > 3 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
@@ -111,14 +114,17 @@ struct SharedMomentCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            // Three across fill the card; with more, a little of the fourth shows, to say there
+            // are more to swipe to. Nothing runs past the card's edge.
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(moment.shots) { shot in
                         Button { open(shot) } label: {
-                            PhotoView(source: shot.photo.source)
-                                .aspectRatio(1, contentMode: .fill)
-                                .frame(width: 112, height: 112)
+                            Color.clear
+                                .aspectRatio(1, contentMode: .fit)
+                                .overlay { PhotoView(source: shot.photo.source) }
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .overlay(alignment: .bottomLeading) {
                                     Text(shot.author.id == me ? "yours" : "from \(shot.author.firstName)")
                                         .font(.caption2.weight(.medium))
@@ -129,11 +135,12 @@ struct SharedMomentCard: View {
                                 }
                         }
                         .buttonStyle(.plain)
+                        .containerRelativeFrame(.horizontal, count: moreThanFit ? 7 : 3, span: moreThanFit ? 2 : 1, spacing: 8)
                         .accessibilityLabel(shot.author.id == me ? "Your photo" : "Photo from \(shot.author.displayName)")
                     }
                 }
             }
-            .scrollClipDisabled()
+            .scrollDisabled(!moreThanFit)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: 14)

@@ -913,8 +913,13 @@ actor MockSundaeAPI: SundaeAPI {
                     let reactions = reactors.enumerated().map { k, user in
                         PhotoReaction(emoji: PhotoReaction.choices[(i + n + k * 2) % PhotoReaction.choices.count], user: user)
                     }
+                    // This week, every other friend's first photo is a Live Photo, so its badge shows
+                    // and the swipe past it is tested. The demo has no movie to play.
+                    let live = w == 0 && n == 0 && i % 2 == 0
+                        ? PhotoVideo(source: .remote(Bundle.main.bundleURL.appending(path: "demo-live.mov")), seconds: 2.5, isLive: true)
+                        : nil
                     photos.append(Photo(id: photoID, dumpID: dumpID, order: n, source: photo(seedCounter, size),
-                                        width: size.0, height: size.1, altText: nil, tags: tags, reactions: reactions))
+                                        width: size.0, height: size.1, altText: nil, tags: tags, reactions: reactions, video: live))
                 }
                 let likers = friends.filter { $0.id != friend.id }.prefix((w + i) % 4 + (w == 0 ? 0 : 1)).map { $0 }
                 let createdAt = sunday.addingTimeInterval(3600 * 8 + Double(i) * 1500)
