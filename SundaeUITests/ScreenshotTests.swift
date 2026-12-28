@@ -340,10 +340,23 @@ class ScreenshotTests: XCTestCase {
             photo = hittablePhoto()
         }
         if let photo {
-            photo.tap()
+            // Tapped in the middle of the part of it in plain view, clear of the bars at the top
+            // and foot, rather than where XCUITest guesses: a tap that lands on the glass of the
+            // tab bar does nothing.
+            let frame = photo.frame, screen = app.frame
+            let top = max(frame.minY, screen.minY + 120), bottom = min(frame.maxY, screen.maxY - 140)
+            print("[probe] post photo \(photo.label) frame \(frame) band \(top)-\(bottom)")
+            if bottom - top > 60, frame.height > 0 {
+                photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: ((top + bottom) / 2 - frame.minY) / frame.height)).tap()
+            } else {
+                photo.tap()
+            }
             snap(app, "04-dump-detail", settle: 4)
             let hasBack = backButton(app).waitForExistence(timeout: 3)
-            if !hasBack { describeChrome(app, "post") }
+            if !hasBack {
+                describeChrome(app, "post")
+                print("[probe] after the tap: \(photos.count) photos, first \(photos.firstMatch.label) frame \(photos.firstMatch.frame)")
+            }
             XCTAssertTrue(hasBack, "a way back from a post on every device")
             back(app)
         }
