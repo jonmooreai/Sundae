@@ -330,27 +330,30 @@ class ScreenshotTests: XCTestCase {
         // edge the system put it on: the page's own header on a phone, the side strip on an
         // iPhone Duo. On a short, wide screen the first post sits below the top of the feed.
         let photos = app.descendants(matching: .any).matching(identifier: "post-photo")
-        func hittablePhoto() -> XCUIElement? {
-            (0..<min(photos.count, 4)).map { photos.element(boundBy: $0) }.first { $0.isHittable }
-        }
-        var photo = hittablePhoto()
-        if photo == nil {
-            app.swipeUp()
-            Thread.sleep(forTimeInterval: 1)
-            photo = hittablePhoto()
-        }
-        if let photo {
-            // Tapped in the middle of the part of it in plain view, clear of the bars at the top
-            // and foot, rather than where XCUITest guesses: a tap that lands on the glass of the
-            // tab bar does nothing.
-            let frame = photo.frame, screen = app.frame
-            let top = max(frame.minY, screen.minY + 120), bottom = min(frame.maxY, screen.maxY - 140)
-            print("[probe] post photo \(photo.label) frame \(frame) band \(top)-\(bottom)")
-            if bottom - top > 60, frame.height > 0 {
-                photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: ((top + bottom) / 2 - frame.minY) / frame.height)).tap()
-            } else {
-                photo.tap()
+        /// A photo showing on its own page with a good band of it in plain view, clear of the bars
+        /// at the top and foot, and the height to tap it at. XCUITest calls a photo hittable with
+        /// only a strip of it showing under the tab bar, where a tap lands on the bar's glass.
+        func photoInView() -> (XCUIElement, CGFloat)? {
+            let screen = app.frame
+            for photo in (0..<min(photos.count, 6)).map({ photos.element(boundBy: $0) }) where photo.exists {
+                let frame = photo.frame
+                guard frame.midX > screen.minX, frame.midX < screen.maxX, frame.height > 0 else { continue }
+                let top = max(frame.minY, screen.minY + 120), bottom = min(frame.maxY, screen.maxY - 140)
+                if bottom - top > 80 { return (photo, (top + bottom) / 2) }
             }
+            return nil
+        }
+        var found = photoInView()
+        for _ in 0..<4 where found == nil {
+            app.swipeUp(velocity: .slow)
+            Thread.sleep(forTimeInterval: 1)
+            found = photoInView()
+        }
+        XCTAssertNotNil(found, "a post's photo in plain view")
+        if let found {
+            let (photo, y) = found
+            print("[probe] post photo \(photo.label) frame \(photo.frame) tapped at \(y)")
+            photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (y - photo.frame.minY) / photo.frame.height)).tap()
             snap(app, "04-dump-detail", settle: 4)
             let hasBack = backButton(app).waitForExistence(timeout: 3)
             if !hasBack {
@@ -411,6 +414,15 @@ class ScreenshotTests: XCTestCase {
         // Last, because the search tab replaces the tab bar with a search field on iOS 26.
         tab(app, "Search")
         snap(app, "05-search", settle: 4)
+    }
+
+    /// Runs first, by its name. The first signed-in launch on a freshly booted simulator has kept
+    /// the app too busy to answer XCUITest for over a minute, which fails whichever walk comes
+    /// first. This launch waits that out without asking the app anything, so the walks after it
+    /// start warm. No picture, nothing checked.
+    func test0WarmUp() {
+        _ = launch(day: "sunday")
+        Thread.sleep(forTimeInterval: 75)
     }
 
     /// The admin's walk-through from Settings: onboarding from the start over the demo account,
