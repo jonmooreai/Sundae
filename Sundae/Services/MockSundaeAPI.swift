@@ -913,12 +913,12 @@ actor MockSundaeAPI: SundaeAPI {
                     let reactions = reactors.enumerated().map { k, user in
                         PhotoReaction(emoji: PhotoReaction.choices[(i + n + k * 2) % PhotoReaction.choices.count], user: user)
                     }
-                    // This week each friend's first photo moves: a Live Photo for every other friend, a
-                    // clip for the rest, so their badges show and the swipe past each is tested. The
-                    // demo has no movies to play, so the photo stays still.
-                    let live = w == 0 && n == 0
+                    // This week the first photo moves in two posts below the top one: a clip and a Live
+                    // Photo, so their badges show and a tap and a swipe on each are tested. The demo
+                    // has no movies to play, so the photo stays still.
+                    let live = w == 0 && n == 0 && i < 2
                         ? PhotoVideo(source: .remote(Bundle.main.bundleURL.appending(path: "demo-motion.mp4")),
-                                     seconds: i % 2 == 0 ? 2.5 : 8, isLive: i % 2 == 0)
+                                     seconds: i == 0 ? 2.5 : 8, isLive: i == 0)
                         : nil
                     photos.append(Photo(id: photoID, dumpID: dumpID, order: n, source: photo(seedCounter, size),
                                         width: size.0, height: size.1, altText: nil, tags: tags, reactions: reactions, video: live))

@@ -463,8 +463,8 @@ class ScreenshotTests: XCTestCase {
         snap(app, "02-feed-dark", settle: 5)
     }
 
-    /// The feed's "We were all there" card, whole, and posts whose first photo moves: a Live
-    /// Photo and a clip each still open with a tap and swipe on to their next photo. Named to run
+    /// The feed's "We were all there" card, whole, and posts whose first photo moves: a clip and
+    /// a Live Photo each still open with a tap and swipe on to their next photo. Named to run
     /// after the other Sunday walks, once the simulator is warm.
     func testSundayTogetherAndMotion() {
         let app = launch(day: "sunday")
@@ -477,26 +477,40 @@ class ScreenshotTests: XCTestCase {
             snap(app, "02-feed-together", settle: 1.5)
         }
 
+        /// In plain view: the middle of it on screen, clear of the bars at the top and foot. A
+        /// playing video can keep XCUITest from calling a photo hittable, so this goes by where
+        /// it is instead, and taps and swipes go to points on screen.
+        func inView(_ element: XCUIElement) -> Bool {
+            guard element.exists else { return false }
+            let frame = element.frame, screen = app.frame
+            return frame.midX > screen.minX && frame.midX < screen.maxX
+                && frame.midY > screen.minY + 140 && frame.midY < screen.maxY - 160
+        }
+
         /// The first post on screen whose first photo is of this kind, scrolling down to find one.
         func firstPhoto(_ kind: String) -> XCUIElement? {
             let found = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier == 'post-photo' AND label CONTAINS %@", kind))
-            for _ in 0..<10 {
-                if let photo = (0..<found.count).map({ found.element(boundBy: $0) }).first(where: { $0.isHittable }) { return photo }
-                app.swipeUp()
+            for _ in 0..<12 {
+                if let photo = (0..<found.count).map({ found.element(boundBy: $0) }).first(where: inView) { return photo }
+                app.swipeUp(velocity: .slow)
                 Thread.sleep(forTimeInterval: 0.8)
             }
             return nil
         }
 
-        for (kind, name) in [("Live Photo", "live"), ("Clip,", "clip")] {
+        func point(_ element: XCUIElement, _ x: CGFloat) -> XCUICoordinate {
+            element.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
+        }
+
+        for (kind, name) in [("Clip,", "clip"), ("Live Photo", "live")] {
             guard let photo = firstPhoto(kind) else {
                 XCTFail("no \(name) in the demo feed")
                 continue
             }
             snap(app, "02-feed-\(name)", settle: 1)
             // A tap still opens the post.
-            photo.tap()
+            point(photo, 0.5).tap()
             let opened = backButton(app).waitForExistence(timeout: 4)
             XCTAssertTrue(opened, "a tap on a \(name) opens its post")
             if opened { back(app) }
@@ -504,14 +518,15 @@ class ScreenshotTests: XCTestCase {
             // A swipe goes on to the post's second photo.
             guard let again = firstPhoto(kind) else { continue }
             let row = again.frame.midY
-            again.swipeLeft()
+            point(again, 0.85).press(forDuration: 0.05, thenDragTo: point(again, 0.1),
+                                    withVelocity: .fast, thenHoldForDuration: 0)
             let seconds = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier == 'post-photo' AND label BEGINSWITH 'Photo 2 of'"))
             var moved = false
             for _ in 0..<6 where !moved {
                 Thread.sleep(forTimeInterval: 0.5)
                 moved = (0..<seconds.count).map { seconds.element(boundBy: $0) }
-                    .contains { $0.isHittable && abs($0.frame.midY - row) < 60 }
+                    .contains { inView($0) && abs($0.frame.midY - row) < 60 }
             }
             snap(app, "02-feed-\(name)-swiped", settle: 0.5)
             XCTAssertTrue(moved, "a swipe on a \(name) goes on to the next photo")

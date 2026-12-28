@@ -1,18 +1,19 @@
 import AVFoundation
 import SwiftUI
 import UIKit
-import UIKit.UIGestureRecognizerSubclass
 
 /// A photo's movement, over its first frame. A clip plays by itself, looping and without sound,
 /// while its page is on screen (or waits for a tap on play, when the phone is set not to play
 /// videos by themselves), and the speaker turns its sound on, for every clip after it too. A
-/// Live Photo plays once while it's pressed, with its sound unless the phone is on silent.
+/// Live Photo moves once, quietly, as it comes into view, the way Photos does, and a tap on LIVE
+/// plays it again with its sound (unless the phone is on silent). Nothing here listens to the
+/// photo itself, so a tap on it and a swipe across it do just what they do on any photo.
 struct PhotoMotion: View {
     let video: PhotoVideo
     /// Its page is the one showing.
     let isCurrent: Bool
-    /// A finger is held on a Live Photo.
-    var pressed = false
+    /// Goes up by one to play a Live Photo again, for VoiceOver's "Play Live Photo".
+    var replay = 0
 
     @State private var player: AVPlayer?
     @State private var looper: AVPlayerLooper?
@@ -20,14 +21,23 @@ struct PhotoMotion: View {
     @State private var playing = false
     /// Played with a tap where videos don't start by themselves.
     @State private var started = false
+    /// A Live Photo's one run through, and whether it has its sound.
+    @State private var liveRun = false
+    @State private var liveSound = false
+    /// Counts runs, so starting one again restarts the wait for its end.
+    @State private var liveRuns = 0
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var sound: ClipSound { .shared }
     private var muted: Bool { !sound.isOn }
 
+    /// Its page is showing, at least half on screen, with the app open.
+    private var inView: Bool { isCurrent && onScreen && scenePhase == .active }
+
     private var shouldPlay: Bool {
-        guard isCurrent, onScreen, scenePhase == .active else { return false }
-        return video.isLive ? pressed : (UIAccessibility.isVideoAutoplayEnabled || started)
+        guard inView else { return false }
+        return video.isLive ? liveRun : (UIAccessibility.isVideoAutoplayEnabled || started)
     }
 
     var body: some View {
@@ -42,7 +52,13 @@ struct PhotoMotion: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .topLeading) {
             if video.isLive {
-                LiveBadge().padding(10)
+                Button { playLive(withSound: true) } label: {
+                    LiveBadge(isPlaying: playing)
+                        .padding(10)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Play Live Photo")
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -95,6 +111,25 @@ struct PhotoMotion: View {
         .onChange(of: shouldPlay, initial: true) { _, play in
             play ? start() : stop()
         }
+        // A Live Photo moves once as it comes into view, unless the phone asks for less motion
+        // or for videos not to play by themselves.
+        .onChange(of: inView, initial: true) { _, here in
+            guard video.isLive else { return }
+            if here, !reduceMotion, UIAccessibility.isVideoAutoplayEnabled {
+                playLive(withSound: false)
+            } else if !here {
+                liveRun = false
+            }
+        }
+        .onChange(of: replay) { _, _ in
+            if video.isLive, isCurrent { playLive(withSound: true) }
+        }
+        // The run ends when the movement does; a new run starts the wait again.
+        .task(id: liveRuns) {
+            guard video.isLive, liveRun else { return }
+            try? await Task.sleep(for: .seconds(min(max(video.seconds, 1), PhotoVideo.maxLiveSeconds) + 0.15))
+            if !Task.isCancelled { liveRun = false }
+        }
         .onChange(of: sound.isOn) { _, on in
             guard !video.isLive else { return }
             player?.isMuted = !on
@@ -103,6 +138,19 @@ struct PhotoMotion: View {
             stop()
             player = nil
             looper = nil
+        }
+    }
+
+    private func playLive(withSound: Bool) {
+        liveSound = withSound
+        liveRuns += 1
+        if liveRun {
+            // Already moving: start it again from the top.
+            player?.seek(to: .zero)
+            player?.isMuted = !withSound
+            player?.play()
+        } else {
+            liveRun = true
         }
     }
 
@@ -120,7 +168,7 @@ struct PhotoMotion: View {
         }
         guard let player else { return }
         player.preventsDisplaySleepDuringVideoPlayback = false
-        player.isMuted = video.isLive ? false : muted
+        player.isMuted = video.isLive ? !liveSound : muted
         if video.isLive { player.seek(to: .zero) }
         player.play()
         withAnimation(.easeOut(duration: 0.2)) { playing = true }
@@ -160,114 +208,10 @@ final class ClipSound {
     }
 }
 
-/// What a finger on a Live Photo is doing: held still long enough to play it, then lifted or
-/// moved. `wasHeld` says the lift ended a real hold, so it isn't also a tap.
-enum LiveHold {
-    case started
-    case ended(wasHeld: Bool)
-}
-
-/// A finger held still on a Live Photo. It only watches and never claims the touch, the way the
-/// two-finger pinch stays out of the way, so a tap still opens the post and a swipe still pages
-/// on to the next photo, exactly as on any other photo.
-struct LivePress: UIGestureRecognizerRepresentable {
-    let changed: (LiveHold) -> Void
-
-    func makeUIGestureRecognizer(context: Context) -> HoldWatcher {
-        let watcher = HoldWatcher()
-        watcher.changed = changed
-        return watcher
-    }
-
-    func updateUIGestureRecognizer(_ recognizer: HoldWatcher, context: Context) {
-        recognizer.changed = changed
-    }
-
-    func handleUIGestureRecognizerAction(_ recognizer: HoldWatcher, context: Context) {}
-}
-
-/// Says when one finger has stayed still for a moment, and when it lifts or moves. It never
-/// recognizes anything, so it never holds a tap or a swipe back for longer than the touch lasts.
-/// How long the finger was down comes from the touch's own times, so a tap that arrives during a
-/// busy moment still counts as a tap.
-final class HoldWatcher: UIGestureRecognizer {
-    static let holdTime: TimeInterval = 0.3
-    static let slop: CGFloat = 12
-
-    var changed: ((LiveHold) -> Void)?
-    private var origin: CGPoint = .zero
-    private var downAt: TimeInterval = 0
-    private var holding = false
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = touches.first, (event.allTouches?.count ?? 1) == 1 else {
-            finish(wasHeld: false)
-            return
-        }
-        origin = touch.location(in: view)
-        downAt = touch.timestamp
-        perform(#selector(holdReached), with: nil, afterDelay: Self.holdTime, inModes: [.common])
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = touches.first else { return }
-        let point = touch.location(in: view)
-        if hypot(point.x - origin.x, point.y - origin.y) > Self.slop { finish(wasHeld: false) }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        let upAt = touches.first?.timestamp ?? downAt
-        finish(wasHeld: upAt - downAt >= Self.holdTime)
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        finish(wasHeld: false)
-    }
-
-    override func reset() {
-        super.reset()
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(holdReached), object: nil)
-        if holding {
-            holding = false
-            changed?(.ended(wasHeld: false))
-        }
-    }
-
-    @objc private func holdReached() {
-        guard state == .possible, !holding else { return }
-        holding = true
-        changed?(.started)
-    }
-
-    private func finish(wasHeld: Bool) {
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(holdReached), object: nil)
-        if holding {
-            holding = false
-            changed?(.ended(wasHeld: wasHeld))
-        }
-        if state == .possible { state = .failed }
-    }
-}
-
-/// The press, on a Live Photo only. Every other photo carries no press at all, so its taps and
-/// swipes are exactly as they were: a press that is there but switched off still holds a tap
-/// back, waiting to see whether it is a press.
-struct HoldToPlay: ViewModifier {
-    let isLive: Bool
-    let changed: (LiveHold) -> Void
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if isLive {
-            content.gesture(LivePress(changed: changed))
-        } else {
-            content
-        }
-    }
-}
-
-/// "LIVE", where a Live Photo's movement waits to be pressed.
+/// "LIVE", in the corner of a Live Photo; a tap on it plays the movement again.
 struct LiveBadge: View {
+    var isPlaying = false
+
     var body: some View {
         Text("LIVE")
             .font(.caption2.weight(.bold))
@@ -275,8 +219,8 @@ struct LiveBadge: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 7)
             .frame(height: 20)
-            .background(Color.black.opacity(0.5), in: Capsule())
-            .accessibilityLabel("Live Photo. Press and hold to play.")
+            .background(Color.black.opacity(isPlaying ? 0.7 : 0.5), in: Capsule())
+            .animation(.easeOut(duration: 0.2), value: isPlaying)
     }
 }
 
@@ -290,6 +234,9 @@ private struct PlayerLayer: UIViewRepresentable {
         view.playerLayer.player = player
         view.isUserInteractionEnabled = false
         view.backgroundColor = .clear
+        // Not something to find or touch: the photo's page around it is.
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
         return view
     }
 

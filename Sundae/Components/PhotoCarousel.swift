@@ -29,10 +29,8 @@ struct PhotoCarousel: View {
     /// The photo whose six reactions are open, if any.
     @State private var reactingTo: ID?
     @State private var reactors: Photo?
-    /// The Live Photo a finger is held on, which plays it.
-    @State private var pressedLive: ID?
-    /// When a hold on a Live Photo last ended, so lifting the finger isn't also taken as a tap.
-    @State private var liveHeldAt: Date?
+    /// Goes up by one when VoiceOver asks the showing Live Photo to play again.
+    @State private var liveReplay = 0
     @State private var screenFrame = ScreenFrame()
     /// Where an iPhone Duo's crease crosses the photos when the phone is part open, in the
     /// carousel's own space. The photo stays put (Apple asks for small adjustments, not
@@ -118,16 +116,6 @@ struct PhotoCarousel: View {
     private func page(_ photo: Photo, at offset: Int) -> some View {
         face(photo, at: offset)
             .contentShape(Rectangle())
-            // Holding a Live Photo plays it; a tap or a swipe still does what it always does.
-            .modifier(HoldToPlay(isLive: photo.video?.isLive == true) { hold in
-                switch hold {
-                case .started:
-                    pressedLive = photo.id
-                case .ended(let wasHeld):
-                    pressedLive = nil
-                    if wasHeld { liveHeldAt = .now }
-                }
-            })
             .pinchToZoom(photo.source, frame: { screenFrame.rect }, cornerRadius: cornerRadius,
                          zoom: zoom, reduceMotion: reduceMotion)
             // Declared first so two quick taps read as one double tap, not two singles.
@@ -140,6 +128,11 @@ struct PhotoCarousel: View {
             .accessibilityIdentifier(onTap == nil ? "" : "post-photo")
             .accessibilityAction { if let onTap { onTap(offset) } else { toggleTags() } }
             .accessibilityAction(named: "Show tagged friends") { toggleTags() }
+            .accessibilityActions {
+                if photo.video?.isLive == true {
+                    Button("Play Live Photo") { liveReplay += 1 }
+                }
+            }
             .accessibilityActions {
                 if onReact != nil {
                     ForEach(PhotoReaction.choices, id: \.self) { emoji in
@@ -158,7 +151,7 @@ struct PhotoCarousel: View {
             PhotoView(source: photo.source, contentMode: .fit)
                 .overlay {
                     if let video = photo.video {
-                        PhotoMotion(video: video, isCurrent: index == offset, pressed: pressedLive == photo.id && index == offset)
+                        PhotoMotion(video: video, isCurrent: index == offset, replay: liveReplay)
                     }
                 }
             if !photo.visibleTags.isEmpty {
@@ -219,7 +212,6 @@ struct PhotoCarousel: View {
     /// With captions, a tap puts them away or brings them back. Without, it opens the post (in
     /// the feed) or shows who is tagged.
     private func singleTap() {
-        if endedHold() { return }
         // An open row of reactions closes first, and the tap does nothing else.
         if reactingTo != nil {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { reactingTo = nil }
@@ -234,15 +226,7 @@ struct PhotoCarousel: View {
         }
     }
 
-    /// The finger just lifted after holding a Live Photo to watch it: not a tap.
-    private func endedHold() -> Bool {
-        guard let at = liveHeldAt else { return false }
-        liveHeldAt = nil
-        return Date.now.timeIntervalSince(at) < 1
-    }
-
     private func doubleTap() {
-        if endedHold() { return }
         guard let onDoubleTap else { singleTap(); return }
         onDoubleTap()
         burst += 1
@@ -261,7 +245,7 @@ struct PhotoCarousel: View {
     private func accessibilityLabel(for photo: Photo, position: Int) -> String {
         var parts: [String] = ["Photo \(position + 1) of \(photos.count)"]
         if let video = photo.video {
-            parts.append(video.isLive ? "Live Photo, press and hold to play" : "Clip, \(Int(video.seconds.rounded())) seconds")
+            parts.append(video.isLive ? "Live Photo" : "Clip, \(Int(video.seconds.rounded())) seconds")
         }
         if let caption = photo.caption, !caption.isEmpty { parts.append(caption) }
         if let alt = photo.altText, !alt.isEmpty { parts.append(alt) }

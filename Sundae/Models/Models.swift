@@ -94,7 +94,8 @@ struct Photo: Identifiable, Hashable, Codable, Sendable {
 }
 
 /// The movement that goes with a photo: a clip of up to fifteen seconds, which plays on its own
-/// without sound until tapped, or a Live Photo's few seconds, which play while it's pressed.
+/// without sound until tapped, or a Live Photo's few seconds, which play once as it comes into
+/// view and again from its LIVE badge.
 struct PhotoVideo: Hashable, Codable, Sendable {
     enum Source: Hashable, Codable, Sendable {
         case remote(URL)

@@ -493,7 +493,7 @@ private struct MotionChip: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isOn ? "Live Photo, moves when pressed" : "Live Photo, sent as a still")
+            .accessibilityLabel(isOn ? "Live Photo, sent with its movement" : "Live Photo, sent as a still")
             .accessibilityHint(isOn ? "Sends it as a still instead" : "Sends it with its movement")
             .accessibilityIdentifier("live-toggle")
         } else {
