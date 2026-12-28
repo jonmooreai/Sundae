@@ -194,10 +194,18 @@ final class ClipSound {
         Self.prepareSession(soundOn: isOn)
     }
 
+    /// Audio changes wait their turn here, off the main thread: the first one on a phone can
+    /// take a moment, and the feed shouldn't stop for it.
+    private static let audio = DispatchQueue(label: "sundae.clip-sound", qos: .userInitiated)
+
     /// With sound asked for, a clip plays even with the phone on silent, since a tap on the
     /// speaker means it. Otherwise clips sit quietly alongside whatever else is playing, and
     /// follow the silent switch.
     static func prepareSession(soundOn: Bool) {
+        audio.async { ClipSound.apply(soundOn: soundOn) }
+    }
+
+    nonisolated private static func apply(soundOn: Bool) {
         let session = AVAudioSession.sharedInstance()
         if soundOn {
             try? session.setCategory(.playback, mode: .moviePlayback)
