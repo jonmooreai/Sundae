@@ -31,6 +31,8 @@ struct PhotoCarousel: View {
     @State private var reactors: Photo?
     /// The Live Photo a finger is held on, which plays it.
     @State private var pressedLive: ID?
+    /// When a hold on a Live Photo last ended, so lifting the finger isn't also taken as a tap.
+    @State private var liveHeldAt: Date?
     @State private var screenFrame = ScreenFrame()
     /// Where an iPhone Duo's crease crosses the photos when the phone is part open, in the
     /// carousel's own space. The photo stays put (Apple asks for small adjustments, not
@@ -117,8 +119,14 @@ struct PhotoCarousel: View {
         face(photo, at: offset)
             .contentShape(Rectangle())
             // Holding a Live Photo plays it; a tap or a swipe still does what it always does.
-            .gesture(LivePress(isEnabled: photo.video?.isLive == true) { pressing in
-                pressedLive = pressing ? photo.id : nil
+            .modifier(HoldToPlay(isLive: photo.video?.isLive == true) { hold in
+                switch hold {
+                case .started:
+                    pressedLive = photo.id
+                case .ended(let wasHeld):
+                    pressedLive = nil
+                    if wasHeld { liveHeldAt = .now }
+                }
             })
             .pinchToZoom(photo.source, frame: { screenFrame.rect }, cornerRadius: cornerRadius,
                          zoom: zoom, reduceMotion: reduceMotion)
@@ -211,6 +219,7 @@ struct PhotoCarousel: View {
     /// With captions, a tap puts them away or brings them back. Without, it opens the post (in
     /// the feed) or shows who is tagged.
     private func singleTap() {
+        if endedHold() { return }
         // An open row of reactions closes first, and the tap does nothing else.
         if reactingTo != nil {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { reactingTo = nil }
@@ -225,7 +234,15 @@ struct PhotoCarousel: View {
         }
     }
 
+    /// The finger just lifted after holding a Live Photo to watch it: not a tap.
+    private func endedHold() -> Bool {
+        guard let at = liveHeldAt else { return false }
+        liveHeldAt = nil
+        return Date.now.timeIntervalSince(at) < 1
+    }
+
     private func doubleTap() {
+        if endedHold() { return }
         guard let onDoubleTap else { singleTap(); return }
         onDoubleTap()
         burst += 1

@@ -450,42 +450,6 @@ class ScreenshotTests: XCTestCase {
         snap(app, "10-walkthrough-closed", settle: 2)
     }
 
-    /// The feed's "We were all there" card, whole, and a post whose first photo is a Live Photo
-    /// still swiping to its next photo: holding plays it, a swipe moves on.
-    func testFeedTogetherAndLivePhotos() {
-        let app = launch(day: "sunday")
-        let later = app.buttons["Show me the feed first"].firstMatch
-        if later.waitForExistence(timeout: 60) { later.tap() }
-
-        let together = app.descendants(matching: .any)["shared-moment"].firstMatch
-        if together.waitForExistence(timeout: 10) {
-            for _ in 0..<4 where together.frame.maxY > app.frame.maxY - 120 { app.swipeUp(velocity: .slow) }
-            snap(app, "02-feed-together", settle: 1.5)
-        }
-
-        let live = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == 'post-photo' AND label CONTAINS 'Live Photo'"))
-        var first: XCUIElement?
-        for _ in 0..<10 {
-            first = (0..<live.count).map { live.element(boundBy: $0) }.first { $0.isHittable }
-            if first != nil { break }
-            app.swipeUp()
-            Thread.sleep(forTimeInterval: 0.8)
-        }
-        guard let first else { return XCTFail("no Live Photo in the demo feed") }
-        snap(app, "02-feed-live", settle: 1)
-        first.swipeLeft()
-        let second = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == 'post-photo' AND label BEGINSWITH 'Photo 2 of'"))
-        var moved = false
-        for _ in 0..<6 where !moved {
-            Thread.sleep(forTimeInterval: 0.5)
-            moved = (0..<second.count).contains { second.element(boundBy: $0).isHittable }
-        }
-        snap(app, "02-feed-live-swiped", settle: 0.5)
-        XCTAssertTrue(moved, "a swipe on a Live Photo goes on to the next photo")
-    }
-
     func testSundayDark() {
         let app = launch(day: "sunday", appearance: "dark")
         let later = app.buttons["Show me the feed first"].firstMatch
@@ -497,6 +461,61 @@ class ScreenshotTests: XCTestCase {
         }
         XCTAssertTrue(app.staticTexts["Sundae"].waitForExistence(timeout: 20))
         snap(app, "02-feed-dark", settle: 5)
+    }
+
+    /// The feed's "We were all there" card, whole, and posts whose first photo moves: a Live
+    /// Photo and a clip each still open with a tap and swipe on to their next photo. Named to run
+    /// after the other Sunday walks, once the simulator is warm.
+    func testSundayTogetherAndMotion() {
+        let app = launch(day: "sunday")
+        let later = app.buttons["Show me the feed first"].firstMatch
+        if later.waitForExistence(timeout: 60) { later.tap() }
+
+        let together = app.descendants(matching: .any)["shared-moment"].firstMatch
+        if together.waitForExistence(timeout: 10) {
+            for _ in 0..<4 where together.frame.maxY > app.frame.maxY - 120 { app.swipeUp(velocity: .slow) }
+            snap(app, "02-feed-together", settle: 1.5)
+        }
+
+        /// The first post on screen whose first photo is of this kind, scrolling down to find one.
+        func firstPhoto(_ kind: String) -> XCUIElement? {
+            let found = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == 'post-photo' AND label CONTAINS %@", kind))
+            for _ in 0..<10 {
+                if let photo = (0..<found.count).map({ found.element(boundBy: $0) }).first(where: { $0.isHittable }) { return photo }
+                app.swipeUp()
+                Thread.sleep(forTimeInterval: 0.8)
+            }
+            return nil
+        }
+
+        for (kind, name) in [("Live Photo", "live"), ("Clip,", "clip")] {
+            guard let photo = firstPhoto(kind) else {
+                XCTFail("no \(name) in the demo feed")
+                continue
+            }
+            snap(app, "02-feed-\(name)", settle: 1)
+            // A tap still opens the post.
+            photo.tap()
+            let opened = backButton(app).waitForExistence(timeout: 4)
+            XCTAssertTrue(opened, "a tap on a \(name) opens its post")
+            if opened { back(app) }
+            Thread.sleep(forTimeInterval: 1)
+            // A swipe goes on to the post's second photo.
+            guard let again = firstPhoto(kind) else { continue }
+            let row = again.frame.midY
+            again.swipeLeft()
+            let seconds = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == 'post-photo' AND label BEGINSWITH 'Photo 2 of'"))
+            var moved = false
+            for _ in 0..<6 where !moved {
+                Thread.sleep(forTimeInterval: 0.5)
+                moved = (0..<seconds.count).map { seconds.element(boundBy: $0) }
+                    .contains { $0.isHittable && abs($0.frame.midY - row) < 60 }
+            }
+            snap(app, "02-feed-\(name)-swiped", settle: 0.5)
+            XCTAssertTrue(moved, "a swipe on a \(name) goes on to the next photo")
+        }
     }
 }
 
