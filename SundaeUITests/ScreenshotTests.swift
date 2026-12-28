@@ -416,6 +416,15 @@ class ScreenshotTests: XCTestCase {
         snap(app, "05-search", settle: 4)
     }
 
+    /// Runs first, by its name. The first signed-in launch on a freshly booted simulator has kept
+    /// the app too busy to answer XCUITest for over a minute, which fails whichever walk comes
+    /// first. This launch waits that out without asking the app anything, so the walks after it
+    /// start warm. No picture, nothing checked.
+    func test0WarmUp() {
+        _ = launch(day: "sunday")
+        Thread.sleep(forTimeInterval: 75)
+    }
+
     /// The admin's walk-through from Settings: onboarding from the start over the demo account,
     /// through to the friends to follow, then closed. Pictures of whatever it reaches.
     func testOnboardingWalkThrough() {
