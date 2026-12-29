@@ -534,8 +534,10 @@ class ScreenshotTests: XCTestCase {
                 continue
             }
             snap(app, "02-feed-\(name)", settle: 1)
-            // A tap still opens the post.
+            // A tap still opens the post. The post's own clip starts as it opens; a query asked
+            // in the middle of that on a slow runner timed out once, so it waits for the push.
             point(photo, 0.5).tap()
+            Thread.sleep(forTimeInterval: 2)
             let opened = backButton(app).waitForExistence(timeout: 4)
             XCTAssertTrue(opened, "a tap on a \(name) opens its post")
             if opened { back(app) }
