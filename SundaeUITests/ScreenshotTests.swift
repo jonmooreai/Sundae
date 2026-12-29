@@ -22,6 +22,15 @@ class ScreenshotTests: XCTestCase {
         return landscape ? "\(base)Landscape" : base
     }
 
+    /// Every walk ends at the Home Screen. The feed's clips play on in an app left open, and the
+    /// next launch has failed to stop one still playing ("Failed to terminate", "does not have a
+    /// process ID"); in the background, paused, it stops at once.
+    override func tearDown() {
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 2)
+        super.tearDown()
+    }
+
     override func setUpWithError() throws {
         continueAfterFailure = true
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
@@ -534,8 +543,10 @@ class ScreenshotTests: XCTestCase {
                 continue
             }
             snap(app, "02-feed-\(name)", settle: 1)
-            // A tap still opens the post.
+            // A tap still opens the post. The post's own clip starts as it opens; a query asked
+            // in the middle of that on a slow runner timed out once, so it waits for the push.
             point(photo, 0.5).tap()
+            Thread.sleep(forTimeInterval: 2)
             let opened = backButton(app).waitForExistence(timeout: 4)
             XCTAssertTrue(opened, "a tap on a \(name) opens its post")
             if opened { back(app) }
