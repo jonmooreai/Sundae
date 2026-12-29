@@ -57,28 +57,10 @@ struct PlaceCard: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
 
-            HStack(spacing: 8) {
-                if let item = lookup?.mapItem {
-                    Button {
-                        placeCard = item
-                    } label: {
-                        HStack(spacing: 6) {
-                            Icon(Glyph.photos, size: 15)
-                            Text("Photos and hours")
-                        }
-                    }
-                    .buttonStyle(.pill(.secondary, size: .small))
-                    .transition(.opacity)
-                }
-                if let url = place.mapsURL {
-                    Link(destination: url) {
-                        HStack(spacing: 6) {
-                            Icon(Glyph.pin, size: 15)
-                            Text("Directions")
-                        }
-                    }
-                    .buttonStyle(.pill(.secondary, size: .small))
-                }
+            // Side by side where they fit, one above the other in a narrow card.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(alignment: .leading, spacing: 8) { buttons }
             }
             .padding(.horizontal, 12)
             .padding(.top, 10)
@@ -92,6 +74,32 @@ struct PlaceCard: View {
         .task(id: place) {
             lookup = nil
             lookup = await PlaceLookup.find(place)
+        }
+    }
+
+    /// Photos and hours, once Maps has the place, and Directions.
+    @ViewBuilder
+    private var buttons: some View {
+        if let item = lookup?.mapItem {
+            Button {
+                placeCard = item
+            } label: {
+                HStack(spacing: 6) {
+                    Icon(Glyph.photos, size: 15)
+                    Text("Photos and hours")
+                }
+            }
+            .buttonStyle(.pill(.secondary, size: .small))
+            .transition(.opacity)
+        }
+        if let url = place.mapsURL {
+            Link(destination: url) {
+                HStack(spacing: 6) {
+                    Icon(Glyph.pin, size: 15)
+                    Text("Directions")
+                }
+            }
+            .buttonStyle(.pill(.secondary, size: .small))
         }
     }
 }

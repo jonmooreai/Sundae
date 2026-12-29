@@ -15,6 +15,8 @@ struct FoldAwareLayout<Primary: View, Secondary: View>: View {
     /// How much of the width the primary pane gets side by side, with no fold to say.
     var primaryShare: CGFloat = 0.6
     var spacing: CGFloat = 24
+    /// Side by side whenever the space is wider than tall, not only on a short screen.
+    var columnsWhenWide = false
     @ViewBuilder var primary: () -> Primary
     @ViewBuilder var secondary: () -> Secondary
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -24,7 +26,7 @@ struct FoldAwareLayout<Primary: View, Secondary: View>: View {
         GeometryReader { proxy in
             let size = proxy.size
             switch Self.arrangement(size: size, fold: Self.fold(in: proxy), share: primaryShare, spacing: spacing,
-                                    short: verticalSizeClass == .compact,
+                                    short: verticalSizeClass == .compact || columnsWhenWide,
                                     big: verticalSizeClass == .regular && horizontalSizeClass == .regular) {
             case .stacked:
                 VStack(spacing: spacing) {
