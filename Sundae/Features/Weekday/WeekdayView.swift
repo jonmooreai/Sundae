@@ -32,12 +32,18 @@ struct WeekdayView: View {
     /// instead, together in the top left corner. On its side they go into the strip.
     private var buttonsTopLeft: Bool { sideBars && height > width }
 
-    /// An iPhone Duo on its side with a place to go: the idea with Shuffle and Save under it on
-    /// the left, and the place on its own on the right. (Open on its side it is wide enough for
-    /// the place beside the words, as on an iPad; with no place, the buttons take the right.)
-    private var placeBeside: Bool {
-        sideBars && width > height && !isWide && store.current?.place != nil
+    /// An iPhone Duo closed and on its side: the idea on the left with Shuffle and Save at its
+    /// foot, and the cards on the right (see `sidewaysColumns`). Open on its side it is wide
+    /// enough for the place beside the words, as on an iPad.
+    private var sideways: Bool { sideBars && width > height && !isWide }
+
+    /// Monday's note for whoever missed Sunday, or tags still waiting for a yes.
+    private var hasNotes: Bool {
+        (model.lateWeekIsEmpty && model.lateWeekStart != nil) || !tagRequests.isEmpty
     }
+
+    /// Anything for the right of a Duo on its side: the place to go, or a note.
+    private var hasCards: Bool { store.current?.place != nil || hasNotes }
 
     private var store: WeekdayStore { model.weekday }
     private var nearby: LocalIdeasStore { model.localIdeas }
@@ -70,20 +76,9 @@ struct WeekdayView: View {
             Theme.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 topBar
-                if placeBeside {
-                    FoldAwareLayout(primaryShare: 0.56, columnsWhenWide: true) {
-                        // A long idea with a note or two under it can be taller than a Duo on its
-                        // side; then, and only then, the column scrolls.
-                        ViewThatFits(in: .vertical) {
-                            ideaAndActions
-                            ScrollView { ideaAndActions }
-                                .scrollIndicators(.hidden)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    } secondary: {
-                        placeColumn
-                    }
-                    .padding(.top, 12)
+                if sideways {
+                    sidewaysColumns
+                        .padding(.top, 12)
                 } else {
                     // The idea, then the buttons: below it upright, beside it on a phone turned on
                     // its side, and on either side of the crease on an iPhone Duo held like a book
@@ -100,7 +95,7 @@ struct WeekdayView: View {
                         .clipped()
                         .padding(-20)
                     } secondary: {
-                        actions
+                        actions()
                             .frame(maxWidth: Theme.actionsWidth)
                     }
                     .padding(.top, 12)
@@ -110,12 +105,12 @@ struct WeekdayView: View {
             .padding(.bottom, 24)
             .padding(.top, 12)
             .centeredColumn(isWide ? 860 : Theme.columnWidth + 48)
-            // Nothing here scrolls, so on an iPhone Duo the idea can take the whole width of the
-            // screen, as Apple suggests for a surface like this: the words center on the screen
-            // rather than on what is left of it beside the strip. Upright the strip holds only the
-            // clock; on its side it holds Your week and Settings, and with the place card in a
-            // column of its own the page stays clear of the strip, whichever side it is on.
-            .ignoresSafeArea(.container, edges: sideBars && !placeBeside ? .horizontal : [])
+            // Nothing here scrolls, so on an iPhone Duo held upright the idea can take the whole
+            // width of the screen, as Apple suggests for a surface like this: the words center on
+            // the screen rather than on what is left of it beside the strip, which holds only the
+            // clock. On its side the strip holds Your week and Settings, and the page stays clear
+            // of it, whichever side it is on.
+            .ignoresSafeArea(.container, edges: sideBars && !sideways ? .horizontal : [])
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             height = size.height
@@ -245,7 +240,7 @@ struct WeekdayView: View {
     }
 
     /// The idea, and the place under it or beside it. `withPlace` false leaves the place to
-    /// `placeColumn`.
+    /// `cards`.
     @ViewBuilder
     private func suggestionBlock(withPlace: Bool = true) -> some View {
         if let suggestion = store.current {
@@ -289,36 +284,89 @@ struct WeekdayView: View {
         }
     }
 
-    /// The idea, then Shuffle and Save, in one column: the left of an iPhone Duo on its side.
-    private var ideaAndActions: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            ZStack(alignment: .leading) {
-                suggestionBlock(withPlace: false)
+    /// An iPhone Duo closed and on its side. The idea on the left, Shuffle and Save at the foot of
+    /// its column; the cards on the right: the place to go, tags waiting for a yes, Monday's note,
+    /// with the line about ideas near you under them. With no card the idea takes the width. The
+    /// buttons keep their place and their size either way: with ideas near you on, about half of
+    /// all shuffles bring a place and half don't, and after each one a thumb should find Shuffle
+    /// right where it was.
+    private var sidewaysColumns: some View {
+        GeometryReader { proxy in
+            let spacing: CGFloat = 24
+            let column = max(0, ((proxy.size.width - spacing) * 0.56).rounded(.down))
+            HStack(spacing: spacing) {
+                ideaColumn(buttonsWidth: min(column, Theme.actionsWidth))
+                    .frame(width: hasCards ? column : proxy.size.width)
+                if hasCards {
+                    cardsColumn
+                        .frame(maxWidth: .infinity)
+                        .transition(.opacity)
+                }
             }
-            // Clipped so a shuffle slides in tidily, with room around it for a shadow.
-            .padding(20)
-            .clipped()
-            .padding(-20)
-            actions
-                .frame(maxWidth: Theme.actionsWidth)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The place on its own, for the right of an iPhone Duo on its side; it changes with a
-    /// shuffle the way the words do.
-    @ViewBuilder
-    private var placeColumn: some View {
-        if let suggestion = store.current, let place = suggestion.place {
-            PlaceCard(place: place, distance: distanceLine(place), showsPicture: height >= 440)
-                .frame(maxWidth: 360)
-                .frame(maxWidth: .infinity)
-                .id(suggestion.id)
-                .transition(reduceMotion ? .opacity : .asymmetric(
-                    insertion: .move(edge: .trailing).combined(with: .opacity),
-                    removal: .opacity
-                ))
+    /// The idea at the top of the column and the buttons at its foot. An idea long enough to push
+    /// them off the screen scrolls instead, and only then.
+    private func ideaColumn(buttonsWidth: CGFloat) -> some View {
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 0) {
+                sidewaysWords
+                Spacer(minLength: 20)
+                actions(asides: !hasCards)
+                    .frame(width: buttonsWidth)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    sidewaysWords
+                    actions(asides: !hasCards)
+                        .frame(width: buttonsWidth)
+                }
+            }
+            .scrollIndicators(.hidden)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// The idea's words without its place, which has a column of its own here.
+    private var sidewaysWords: some View {
+        ZStack(alignment: .leading) {
+            suggestionBlock(withPlace: false)
+        }
+        // Clipped so a shuffle slides in tidily, with room around it for a shadow.
+        .padding(20)
+        .clipped()
+        .padding(-20)
+    }
+
+    /// The cards beside the idea. The place comes and goes with a shuffle the way the words do;
+    /// its map shows when nothing else needs the room.
+    private var cardsColumn: some View {
+        ViewThatFits(in: .vertical) {
+            cards
+            ScrollView { cards }
+                .scrollIndicators(.hidden)
+        }
+        .frame(maxWidth: 360)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.default, value: hasNotes)
+    }
+
+    private var cards: some View {
+        VStack(spacing: 14) {
+            notes
+            if let suggestion = store.current, let place = suggestion.place {
+                PlaceCard(place: place, distance: distanceLine(place), showsPicture: !hasNotes && height >= 440)
+                    .id(suggestion.id)
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                        removal: .opacity
+                    ))
+            }
+            nearbyFooter
+        }
+        .animation(.default, value: nearby.status)
     }
 
     /// The day line, the idea and the why. They read as one; the card's buttons stay buttons of
@@ -362,18 +410,26 @@ struct WeekdayView: View {
         return nil
     }
 
-    private var actions: some View {
+    /// Monday morning's note for whoever missed Sunday, and Sunday's tags still waiting for a
+    /// yes, answerable any day of the week.
+    @ViewBuilder
+    private var notes: some View {
+        if model.lateWeekIsEmpty, model.lateWeekStart != nil {
+            LateWeekNote { Task { await model.shareLateWeek() } }
+                .transition(.opacity)
+        }
+        if !tagRequests.isEmpty {
+            TagRequestsNote(requests: tagRequests) { model.showsTagRequests = true }
+                .transition(.opacity)
+        }
+    }
+
+    /// The notes, Shuffle and Save, and the lines under them. `asides` false leaves the notes and
+    /// the line about ideas near you to the cards column of a Duo on its side, so the buttons
+    /// keep their room under the idea.
+    private func actions(asides: Bool = true) -> some View {
         VStack(spacing: 14) {
-            // Monday morning, for whoever missed Sunday.
-            if model.lateWeekIsEmpty, model.lateWeekStart != nil {
-                LateWeekNote { Task { await model.shareLateWeek() } }
-                    .transition(.opacity)
-            }
-            // Tags from Sunday still waiting for a yes, answerable any day of the week.
-            if !tagRequests.isEmpty {
-                TagRequestsNote(requests: tagRequests) { model.showsTagRequests = true }
-                    .transition(.opacity)
-            }
+            if asides { notes }
             // Side by side, unless either word would be cut short (a narrow column, larger text).
             ViewThatFits(in: .horizontal) {
                 EvenRow(spacing: 12) { shuffleAndSave }
@@ -384,7 +440,7 @@ struct WeekdayView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .contentTransition(.opacity)
-            nearbyFooter
+            if asides { nearbyFooter }
         }
         .animation(.default, value: nearby.status)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: store.isCurrentSaved)

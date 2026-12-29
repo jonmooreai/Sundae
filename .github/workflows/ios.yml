@@ -55,7 +55,7 @@ jobs:
     runs-on: xcode-27
     # Normal pushes build and run the unit tests; a slow runner can spend 15 minutes on the build alone.
     # The full run also walks every screen on the iPhone Duo, upright and sideways.
-    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[duo]')) && 100 || contains(github.event.head_commit.message, '[screenshots]') && 50 || 35 }}
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[duo]')) && 110 || contains(github.event.head_commit.message, '[screenshots]') && 50 || 35 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -292,6 +292,20 @@ jobs:
             echo "== $f"
             awk '/com.apple.main-thread/{p=1} p&&NF==0{exit} p' "$f" | head -40 | cut -c1-170
           done
+          # The cover display turned the other way, as a closed Duo is held upright: the tests
+          # above set the device upright, which draws the cover display on its side, and the
+          # sideways tests draw it upright. Only the idea screen, the one laid out for each way
+          # (the whole walk this way once took 46 minutes); its files are DuoLandscape-.
+          perl -e 'alarm shift; exec @ARGV' 300 xcodebuild test-without-building \
+            -project Sundae.xcodeproj -scheme Sundae \
+            -destination "platform=iOS Simulator,id=$DUO_UDID" \
+            -derivedDataPath build \
+            -resultBundlePath results/duo-upright.xcresult \
+            -only-testing:SundaeUITests/LandscapeScreenshotTests/testWeekday \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 600 \
+            2>&1 | tee test-duo-upright.log | grep -E "Test Case|error:|TEST .*(SUCCEEDED|FAILED)" || true
           grep -Eq "TEST (EXECUTE )?SUCCEEDED" test-duo.log
 
       # When a test lost the app, the crash report says why: the first lines of any the
