@@ -50,9 +50,7 @@ struct WeekdayView: View {
         // and the page is as it was.
         // The chrome is declared inside the stack: a toolbar outside it has no bar to go to.
         NavigationStack {
-            page.sideBarChrome {
-                if !buttonsTopLeft { stripButtons }
-            }
+            page.sideBarChrome { stripButtons }
         }
     }
 
@@ -60,9 +58,11 @@ struct WeekdayView: View {
     /// In the page everywhere else (see `topBar`).
     @ViewBuilder
     private var stripButtons: some View {
-        ChromeButton(glyph: Glyph.saved, title: weekLabel) { showWeek = true }
-            .accessibilityIdentifier("your-week")
-        ChromeButton(glyph: Glyph.settings, title: "Settings") { showSettings = true }
+        if !buttonsTopLeft {
+            ChromeButton(glyph: Glyph.saved, title: weekLabel) { showWeek = true }
+                .accessibilityIdentifier("your-week")
+            ChromeButton(glyph: Glyph.settings, title: "Settings") { showSettings = true }
+        }
     }
 
     private var page: some View {
