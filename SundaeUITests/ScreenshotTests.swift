@@ -419,10 +419,14 @@ class ScreenshotTests: XCTestCase {
     /// Runs first, by its name. The first signed-in launch on a freshly booted simulator has kept
     /// the app too busy to answer XCUITest for over a minute, which fails whichever walk comes
     /// first. This launch waits that out without asking the app anything, so the walks after it
-    /// start warm. No picture, nothing checked.
+    /// start warm. No picture, nothing checked. It ends at the Home Screen: the feed's clips
+    /// played on for the whole wait, and the next launch twice failed to stop an app left playing,
+    /// where one in the background, paused, stops at once.
     func test0WarmUp() {
         _ = launch(day: "sunday")
         Thread.sleep(forTimeInterval: 75)
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 3)
     }
 
     /// The admin's walk-through from Settings: onboarding from the start over the demo account,
