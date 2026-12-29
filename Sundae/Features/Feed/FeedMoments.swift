@@ -201,6 +201,15 @@ struct AnniversaryCard: View {
     let rangeLabel: String
     let onOpen: () -> Void
     let onDismiss: () -> Void
+    /// The row's width, measured, so three squares fill it: a square sized from a fixed height ran
+    /// over the title and the caption on a wide card (an iPhone Duo open).
+    @State private var rowWidth: CGFloat = 0
+
+    /// A third of the row, whatever the screen; one or two photos keep the same size.
+    private var tile: CGFloat {
+        guard rowWidth > 0 else { return 100 }
+        return max(64, ((rowWidth - 16) / 3).rounded(.down))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -213,13 +222,15 @@ struct AnniversaryCard: View {
             Button(action: onOpen) {
                 HStack(spacing: 8) {
                     ForEach(dump.photos.sorted { $0.order < $1.order }.prefix(3)) { photo in
-                        PhotoView(source: photo.source)
-                            .aspectRatio(1, contentMode: .fill)
-                            .frame(maxWidth: .infinity)
+                        Color.clear
+                            .frame(width: tile, height: tile)
+                            .overlay { PhotoView(source: photo.source) }
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 }
-                .frame(height: 100)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
             }
             .buttonStyle(.plain)
             Text(dump.caption.isEmpty ? rangeLabel : "\(rangeLabel). \(dump.caption)")
