@@ -25,9 +25,17 @@ class ScreenshotTests: XCTestCase {
     /// Every walk ends at the Home Screen. The feed's clips play on in an app left open, and the
     /// next launch has failed to stop one still playing ("Failed to terminate", "does not have a
     /// process ID"); in the background, paused, it stops at once.
+    /// Then it is closed for good and given time to go, so the next launch starts from nothing:
+    /// a launch that had to stop the last app on its way has waited three minutes and failed
+    /// ("does not have a process ID").
     override func tearDown() {
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 2)
+        let app = XCUIApplication()
+        if app.state != .notRunning {
+            app.terminate()
+            _ = app.wait(for: .notRunning, timeout: 30)
+        }
         super.tearDown()
     }
 

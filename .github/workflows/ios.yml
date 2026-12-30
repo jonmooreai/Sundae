@@ -55,7 +55,7 @@ jobs:
     runs-on: xcode-27
     # Normal pushes build and run the unit tests; a slow runner can spend 15 minutes on the build alone.
     # The full run also walks every screen on the iPhone Duo, upright and sideways.
-    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[duo]')) && 110 || contains(github.event.head_commit.message, '[screenshots]') && 50 || 35 }}
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[duo]')) && 125 || contains(github.event.head_commit.message, '[screenshots]') && 65 || 35 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,8 +143,10 @@ jobs:
           xcrun simctl addmedia "$IPHONE_UDID" seed-photos/*.jpg || true
           # Once in a while the simulator is not ready to hand the app over when the tests start
           # ("Failed to get background assertion", "Failed to terminate") and every test fails in
-          # seconds without a screen being touched. That is the simulator, not the app: it gets
-          # one fresh start and one more go. Anything else fails the step the first time.
+          # seconds without a screen being touched, or it cannot start the app again between two
+          # tests ("does not have a process ID", with no crash report). That is the simulator,
+          # not the app: it gets one fresh start and one more go. Anything else fails the step
+          # the first time.
           for attempt in 1 2; do
             xcodebuild test-without-building \
               -project Sundae.xcodeproj -scheme Sundae \
@@ -158,7 +160,7 @@ jobs:
               SCREENSHOT_DIR="$PWD/screenshots" \
               2>&1 | tee test-iphone.log | grep -E "Test Case|error:|failed|passed|\[screens\]|\[back-missing\]|\[probe\]|TEST .*(SUCCEEDED|FAILED)" || true
             if grep -Eq "TEST (EXECUTE )?SUCCEEDED" test-iphone.log; then break; fi
-            if [ "$attempt" = 1 ] && grep -Eq "Failed to get background assertion|Failed to terminate com.jonmooreai" test-iphone.log; then
+            if [ "$attempt" = 1 ] && grep -Eq "Failed to get background assertion|Failed to terminate com.jonmooreai|com.jonmooreai.sundae' does not have a process ID" test-iphone.log; then
               echo "::warning::the simulator was not ready for the tests; starting it again for one more go"
               xcrun simctl shutdown "$IPHONE_UDID" || true
               xcrun simctl boot "$IPHONE_UDID" || true
@@ -208,6 +210,22 @@ jobs:
           sleep 60
           xcrun simctl terminate "$DUO_UDID" com.jonmooreai.sundae >/dev/null 2>&1 || true
           sleep 15
+          # The cover display upright, as a closed Duo is held in the hand: only a freshly booted
+          # Duo draws it this way. After the open poses below it stays on its side whatever the
+          # tests or duoctl ask, so the closed pass at the end shows a Duo held sideways. Only
+          # the idea screen, the one laid out for each way, after the warm-up that soaks up the
+          # slow first pass; its files are DuoLandscape-.
+          perl -e 'alarm shift; exec @ARGV' 1200 xcodebuild test-without-building \
+            -project Sundae.xcodeproj -scheme Sundae \
+            -destination "platform=iOS Simulator,id=$DUO_UDID" \
+            -derivedDataPath build \
+            -resultBundlePath results/duo-upright.xcresult \
+            -only-testing:SundaeUITests/LandscapeScreenshotTests/test0WarmUp \
+            -only-testing:SundaeUITests/LandscapeScreenshotTests/testWeekday \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 600 \
+            -maximum-test-execution-time-allowance 900 \
+            2>&1 | tee test-duo-upright.log | grep -E "Test Case|error:|\[screens\]|TEST .*(SUCCEEDED|FAILED)" || true
           # The simulator above is set up either way; without duoctl only the poses are skipped,
           # and the closed pass below still has it.
           if ! brew install skarol/tap/duoctl 2>&1 | tail -3; then
@@ -247,16 +265,16 @@ jobs:
           pose open open
           # Back to closed, so anything after this that expects the cover display finds it.
           perl -e 'alarm shift; exec @ARGV' 120 duoctl close --duration 1.0 || true
-          # Closed again, and upright: the cover display keeps whatever turn the poses left it
-          # with, and a closed pass once came out sideways for it.
+          # Closed again. The cover display keeps the turn the poses left it with (on its side);
+          # turning it upright here has not undone that, so the upright pictures come first.
           perl -e 'alarm shift; exec @ARGV' 60 duoctl rotate portrait || true
           sleep 5
           duoctl state || true
 
       # Closed, after the open poses: the first pass after the Duo boots has timed out on its first
       # screen every time, whatever it was, so the cover display goes last, once the simulator is
-      # thoroughly warm. The cover display does not turn, so there is no sideways pass here; the
-      # open poses above turn with the phone.
+      # thoroughly warm. By now the cover display is drawn on its side, as a Duo held sideways;
+      # the upright idea screen is photographed first thing, in the step above.
       - name: Every screen on iPhone Duo, closed
         if: env.DUO == 'true' && env.DUO_UDID != ''
         continue-on-error: true
@@ -292,20 +310,6 @@ jobs:
             echo "== $f"
             awk '/com.apple.main-thread/{p=1} p&&NF==0{exit} p' "$f" | head -40 | cut -c1-170
           done
-          # The cover display turned the other way, as a closed Duo is held upright: the tests
-          # above set the device upright, which draws the cover display on its side, and the
-          # sideways tests draw it upright. Only the idea screen, the one laid out for each way
-          # (the whole walk this way once took 46 minutes); its files are DuoLandscape-.
-          perl -e 'alarm shift; exec @ARGV' 300 xcodebuild test-without-building \
-            -project Sundae.xcodeproj -scheme Sundae \
-            -destination "platform=iOS Simulator,id=$DUO_UDID" \
-            -derivedDataPath build \
-            -resultBundlePath results/duo-upright.xcresult \
-            -only-testing:SundaeUITests/LandscapeScreenshotTests/testWeekday \
-            -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 300 \
-            -maximum-test-execution-time-allowance 600 \
-            2>&1 | tee test-duo-upright.log | grep -E "Test Case|error:|TEST .*(SUCCEEDED|FAILED)" || true
           grep -Eq "TEST (EXECUTE )?SUCCEEDED" test-duo.log
 
       # When a test lost the app, the crash report says why: the first lines of any the
